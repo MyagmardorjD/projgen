@@ -1,0 +1,187 @@
+package httpadapter
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/MyagmardorjD/shop/internal/core/domain"
+	services "github.com/MyagmardorjD/shop/internal/core/services"
+)
+
+// fakeOrderItemRepo is an in-memory domain.OrderItemRepository for tests.
+type fakeOrderItemRepo struct {
+	mu         sync.Mutex
+	items      map[int64]domain.OrderItem
+	next       int64
+	lastLimit  int
+	lastOffset int
+}
+
+func newFakeOrderItemRepo() *fakeOrderItemRepo {
+	return &fakeOrderItemRepo{items: map[int64]domain.OrderItem{}}
+}
+
+func (f *fakeOrderItemRepo) Create(_ context.Context, in domain.OrderItemInput) (domain.OrderItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.next++
+	now := time.Now().UTC()
+	x := domain.OrderItem{ID: f.next, CreatedAt: now, UpdatedAt: now, Quantity: in.Quantity, Note: in.Note, ProductID: in.ProductID, BundleID: in.BundleID}
+	f.items[x.ID] = x
+	return x, nil
+}
+
+func (f *fakeOrderItemRepo) Get(_ context.Context, id int64) (domain.OrderItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x, ok := f.items[id]
+	if !ok {
+		return domain.OrderItem{}, domain.ErrNotFound
+	}
+	return x, nil
+}
+
+func (f *fakeOrderItemRepo) List(_ context.Context, filter domain.OrderItemFilter, limit, offset int) ([]domain.OrderItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastLimit, f.lastOffset = limit, offset
+	out := []domain.OrderItem{}
+	for id := int64(1); id <= f.next; id++ {
+		x, ok := f.items[id]
+		if !ok || filter.ProductID > 0 && x.ProductID != filter.ProductID || filter.BundleID > 0 && (x.BundleID == nil || *x.BundleID != filter.BundleID) {
+			continue
+		}
+		out = append(out, x)
+	}
+	if offset >= len(out) {
+		return []domain.OrderItem{}, nil
+	}
+	out = out[offset:]
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeOrderItemRepo) Update(_ context.Context, id int64, in domain.OrderItemInput) (domain.OrderItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x, ok := f.items[id]
+	if !ok {
+		return domain.OrderItem{}, domain.ErrNotFound
+	}
+	x.Quantity = in.Quantity
+	x.Note = in.Note
+	x.ProductID = in.ProductID
+	x.BundleID = in.BundleID
+	x.UpdatedAt = time.Now().UTC()
+	f.items[id] = x
+	return x, nil
+}
+
+func (f *fakeOrderItemRepo) Delete(_ context.Context, id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.items[id]; !ok {
+		return domain.ErrNotFound
+	}
+	delete(f.items, id)
+	return nil
+}
+
+// fakeOrderItemProductLookup stands in for the Product service: ids 1 and 2 exist.
+type fakeOrderItemProductLookup struct{}
+
+func (fakeOrderItemProductLookup) Get(_ context.Context, id int64) (domain.Product, error) {
+	if id == 1 || id == 2 {
+		return domain.Product{ID: id}, nil
+	}
+	return domain.Product{}, domain.ErrNotFound
+}
+
+// fakeOrderItemBundleLookup stands in for the Product service: ids 1 and 2 exist.
+type fakeOrderItemBundleLookup struct{}
+
+func (fakeOrderItemBundleLookup) Get(_ context.Context, id int64) (domain.Product, error) {
+	if id == 1 || id == 2 {
+		return domain.Product{ID: id}, nil
+	}
+	return domain.Product{}, domain.ErrNotFound
+}
+
+// refOrderItemID returns a pointer for an optional ref field.
+func refOrderItemID(id int64) *int64 { return &id }
+
+// TestOrderItemRoutes walks one record through create, read, list,
+// update and delete, checking status codes and error cases on the way.
+func TestOrderItemRoutes(t *testing.T) {
+	d := testDeps(nil)
+	d.OrderItems = services.NewOrderItemService(newFakeOrderItemRepo(), fakeOrderItemProductLookup{}, fakeOrderItemBundleLookup{})
+	const base = "/api/v1/order-items"
+	valid := `{"quantity":1,"note":"sample","product_id":1,"bundle_id":1}`
+
+	steps := []struct {
+		name       string
+		method     string
+		path       string
+		body       string
+		wantStatus int
+		wantBody   string
+	}{
+		{"create", http.MethodPost, base, valid, http.StatusCreated, `"id":1`},
+		{"create invalid json", http.MethodPost, base, `{`, http.StatusBadRequest, "invalid JSON"},
+		{"get", http.MethodGet, base + "/1", "", http.StatusOK, `"id":1`},
+		{"get missing", http.MethodGet, base + "/999", "", http.StatusNotFound, "not found"},
+		{"get bad id", http.MethodGet, base + "/abc", "", http.StatusBadRequest, "invalid id"},
+		{"list", http.MethodGet, base + "?limit=10&offset=0", "", http.StatusOK, `"id":1`},
+		{"create with unknown product_id", http.MethodPost, base, `{"quantity":1,"note":"sample","product_id":1,"bundle_id":1,"product_id":999}`, http.StatusUnprocessableEntity, "product 999 does not exist"},
+		{"list by product_id", http.MethodGet, base + "?product_id=1", "", http.StatusOK, `"id":1`},
+		{"list by other product_id", http.MethodGet, base + "?product_id=2", "", http.StatusOK, "[]"},
+		{"list by bad product_id", http.MethodGet, base + "?product_id=abc", "", http.StatusBadRequest, "invalid product_id"},
+		{"create with unknown bundle_id", http.MethodPost, base, `{"quantity":1,"note":"sample","product_id":1,"bundle_id":1,"bundle_id":999}`, http.StatusUnprocessableEntity, "product 999 does not exist"},
+		{"list by bundle_id", http.MethodGet, base + "?bundle_id=1", "", http.StatusOK, `"id":1`},
+		{"list by other bundle_id", http.MethodGet, base + "?bundle_id=2", "", http.StatusOK, "[]"},
+		{"list by bad bundle_id", http.MethodGet, base + "?bundle_id=abc", "", http.StatusBadRequest, "invalid bundle_id"},
+		{"update", http.MethodPut, base + "/1", valid, http.StatusOK, `"id":1`},
+		{"update missing", http.MethodPut, base + "/999", valid, http.StatusNotFound, "not found"},
+		{"delete", http.MethodDelete, base + "/1", "", http.StatusNoContent, ""},
+		{"delete again", http.MethodDelete, base + "/1", "", http.StatusNotFound, "not found"},
+		{"list empty", http.MethodGet, base, "", http.StatusOK, "[]"},
+	}
+	for _, st := range steps {
+		req := httptest.NewRequest(st.method, st.path, strings.NewReader(st.body))
+		req.Header.Set("Content-Type", "application/json")
+		status, got, _ := do(t, d, req)
+		if status != st.wantStatus {
+			t.Fatalf("%s: status = %d, want %d (body %s)", st.name, status, st.wantStatus, got)
+		}
+		if !strings.Contains(got, st.wantBody) {
+			t.Errorf("%s: body = %s, want to contain %s", st.name, got, st.wantBody)
+		}
+	}
+}
+
+// The response must be the OrderItem JSON shape clients rely on.
+func TestOrderItemJSONShape(t *testing.T) {
+	d := testDeps(nil)
+	d.OrderItems = services.NewOrderItemService(newFakeOrderItemRepo(), fakeOrderItemProductLookup{}, fakeOrderItemBundleLookup{})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/order-items", strings.NewReader(`{"quantity":1,"note":"sample","product_id":1,"bundle_id":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	_, body, _ := do(t, d, req)
+
+	var got map[string]any
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("not JSON: %v: %s", err, body)
+	}
+	for _, key := range []string{"id", "quantity", "note", "product_id", "bundle_id", "created_at", "updated_at"} {
+		if _, ok := got[key]; !ok {
+			t.Errorf("response missing %q: %s", key, body)
+		}
+	}
+}

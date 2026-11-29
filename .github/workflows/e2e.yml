@@ -16,6 +16,7 @@ on:
     paths:
       - "internal/generator/**"
       - "internal/entity/**"
+      - "internal/extra/**"
       - "internal/versions/**"
       - ".github/workflows/e2e.yml"
 
@@ -43,7 +44,7 @@ jobs:
           PROJGEN_E2E: "1"
           PROJGEN_E2E_LATEST: "1"
           GITHUB_TOKEN: ${{ github.token }}
-        run: go test -count=1 -run 'TestGenerated_BuildAndTest|TestAdded_BuildAndTest' -timeout 40m ./internal/generator ./internal/entity
+        run: go test -count=1 -run 'TestGenerated_BuildAndTest|TestAdded_BuildAndTest|TestAdd_BuildAndTest' -timeout 40m ./internal/generator ./internal/entity ./internal/extra
 
   database:
     runs-on: ubuntu-latest

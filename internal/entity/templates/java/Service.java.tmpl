@@ -9,7 +9,7 @@ import {{.P.domain.Name}}.{{.E.Name}}Filter;
 import {{.P.domain.Name}}.{{.E.Name}}Input;
 import {{.P.domain.Name}}.{{.E.Name}}Repository;
 {{- if .Refs}}
-{{- range .Refs}}
+{{- range .Lookups}}
 import {{$.P.domain.Name}}.{{.Target.Name}}Repository;
 {{- end}}
 import java.util.ArrayList;
@@ -23,15 +23,19 @@ public class {{.E.Name}}Service {
 
     static final int DEFAULT_PAGE_SIZE = 20;
     static final int MAX_PAGE_SIZE = 100;
+{{- range .Refs}}{{if .Self}}
+    /** Bounds the walk up the {{.Name}} chain on update. */
+    static final int {{.JavaDepth}} = 1000;
+{{- end}}{{end}}
 
     private final {{.E.Name}}Repository repo;
-{{- range .Refs}}
+{{- range .Lookups}}
     private final {{.Target.Name}}Repository {{.RefVar}}Repo;
 {{- end}}
 
-    public {{.E.Name}}Service({{.E.Name}}Repository repo{{range .Refs}}, {{.Target.Name}}Repository {{.RefVar}}Repo{{end}}) {
+    public {{.E.Name}}Service({{.E.Name}}Repository repo{{range .Lookups}}, {{.Target.Name}}Repository {{.RefVar}}Repo{{end}}) {
         this.repo = repo;
-{{- range .Refs}}
+{{- range .Lookups}}
         this.{{.RefVar}}Repo = {{.RefVar}}Repo;
 {{- end}}
     }
@@ -40,7 +44,7 @@ public class {{.E.Name}}Service {
     public {{.E.Name}} create({{.E.Name}}Input in) {
         validate(in);
 {{- if .Refs}}
-        checkRefs(in);
+        checkRefs(0, in);
 {{- end}}
         return repo.create(in);
     }
@@ -69,7 +73,7 @@ public class {{.E.Name}}Service {
             throw new NotFoundException();
         }
 {{- if .Refs}}
-        checkRefs(in);
+        checkRefs(id, in);
 {{- end}}
         return repo.update(id, in);
     }
@@ -90,15 +94,48 @@ public class {{.E.Name}}Service {
     }
 {{- if .Refs}}
 
-    /** Reports every referred record that does not exist as a validation problem. */
-    private void checkRefs({{.E.Name}}Input in) {
+    /**
+     * Reports every referred record that does not exist as a validation
+     * problem. id is the record being updated, 0 on create.
+     */
+    private void checkRefs(long id, {{.E.Name}}Input in) {
         List<String> problems = new ArrayList<>();
 {{- range .Refs}}
+{{- $repo := printf "%sRepo" .RefVar}}{{if .Self}}{{$repo = "repo"}}{{end}}
+{{- if .Optional}}
+        if (in.{{.Java}}() != null) {
+            try {
+                {{$repo}}.get(in.{{.Java}}());
+            } catch (NotFoundException e) {
+                problems.add("{{.JSON}}: {{.Target.Snake}} " + in.{{.Java}}() + " does not exist");
+            }
+        }
+{{- else}}
         try {
-            {{.RefVar}}Repo.get(in.{{.Java}}());
+            {{$repo}}.get(in.{{.Java}}());
         } catch (NotFoundException e) {
             problems.add("{{.JSON}}: {{.Target.Snake}} " + in.{{.Java}}() + " does not exist");
         }
+{{- end}}
+{{- if .Self}}
+        // Walk up from the new {{.JSON}}: meeting id again would make a loop.
+        Long next = in.{{.Java}}();
+        for (int depth = 0; id > 0 && next != null; depth++) {
+            if (next == id) {
+                problems.add("{{.JSON}}: a {{$.E.Snake}} cannot be its own ancestor");
+                break;
+            }
+            if (depth == {{.JavaDepth}}) {
+                problems.add("{{.JSON}}: more than " + {{.JavaDepth}} + " levels of {{.Name}}");
+                break;
+            }
+            try {
+                next = repo.get(next).{{.Java}}();
+            } catch (NotFoundException e) {
+                break; // a missing {{.JSON}} is reported above
+            }
+        }
+{{- end}}
 {{- end}}
         if (!problems.isEmpty()) {
             throw new ValidationException(problems);

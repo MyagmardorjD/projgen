@@ -1,0 +1,58 @@
+// Command server starts the shop HTTP API.
+package main
+
+import (
+	"context"
+	"github.com/MyagmardorjD/shop/internal/config"
+	handler "github.com/MyagmardorjD/shop/internal/handler"
+	"github.com/MyagmardorjD/shop/internal/logger"
+	repository "github.com/MyagmardorjD/shop/internal/repository"
+	service "github.com/MyagmardorjD/shop/internal/service"
+	"os"
+	"os/signal"
+	"syscall"
+)
+
+func main() {
+	if err := run(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		logger.System(logger.New("shop", "unknown", "INFO")).Error("config load failed", "error", err)
+		return err
+	}
+	log := logger.New(cfg.ServiceName, cfg.Env, cfg.LogLevel)
+	sys := logger.System(log)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	deps := handler.Deps{
+		Greeter: service.NewGreeter(),
+		Logger:  log,
+	}
+
+	conn, err := repository.Open(cfg.DatabaseURL)
+	if err != nil {
+		sys.Error("database open failed", "error", err)
+		return err
+	}
+	defer conn.Close()
+	deps.Health = conn
+
+	deps.Products = service.NewProductService(repository.NewProductRepository(conn))
+	deps.OrderItems = service.NewOrderItemService(repository.NewOrderItemRepository(conn), deps.Products, deps.Products)
+	// projgen:wire (projgen add entity inserts wiring here)
+
+	sys.Info("server starting", "port", cfg.Port)
+	if err := handler.Serve(ctx, ":"+cfg.Port, deps); err != nil {
+		sys.Error("server stopped with error", "error", err)
+		return err
+	}
+	sys.Info("server stopped")
+	return nil
+}

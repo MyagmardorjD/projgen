@@ -1,0 +1,117 @@
+package delivery
+
+import (
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/MyagmardorjD/shop/internal/domain"
+	usecase "github.com/MyagmardorjD/shop/internal/usecase"
+)
+
+// registerOrderItemRoutes adds the order_items CRUD routes under r.
+func registerOrderItemRoutes(r *gin.RouterGroup, s *usecase.OrderItemService, log *slog.Logger) {
+	if s == nil {
+		return
+	}
+	h := orderItemHandler{s: s, log: log}
+	r.POST("/order-items", h.create)
+	r.GET("/order-items", h.list)
+	r.GET("/order-items/:id", h.get)
+	r.PUT("/order-items/:id", h.update)
+	r.DELETE("/order-items/:id", h.delete)
+}
+
+type orderItemHandler struct {
+	s   *usecase.OrderItemService
+	log *slog.Logger
+}
+
+func (h orderItemHandler) create(c *gin.Context) {
+	var in domain.OrderItemInput
+	if err := decodeBody(c.Writer, c.Request, &in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON body"})
+		return
+	}
+	x, err := h.s.Create(c.Request.Context(), in)
+	if err != nil {
+		entityError(c, h.log, err)
+		return
+	}
+	c.JSON(http.StatusCreated, x)
+}
+
+func (h orderItemHandler) list(c *gin.Context) {
+	limit, offset := pageParams(c.Query("limit"), c.Query("offset"))
+	var f domain.OrderItemFilter
+	if v := c.Query("product_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid product_id"})
+			return
+		}
+		f.ProductID = id
+	}
+	if v := c.Query("bundle_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid bundle_id"})
+			return
+		}
+		f.BundleID = id
+	}
+	items, err := h.s.List(c.Request.Context(), f, limit, offset)
+	if err != nil {
+		entityError(c, h.log, err)
+		return
+	}
+	c.JSON(http.StatusOK, items)
+}
+
+func (h orderItemHandler) get(c *gin.Context) {
+	id, ok := pathID(c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	x, err := h.s.Get(c.Request.Context(), id)
+	if err != nil {
+		entityError(c, h.log, err)
+		return
+	}
+	c.JSON(http.StatusOK, x)
+}
+
+func (h orderItemHandler) update(c *gin.Context) {
+	id, ok := pathID(c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	var in domain.OrderItemInput
+	if err := decodeBody(c.Writer, c.Request, &in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON body"})
+		return
+	}
+	x, err := h.s.Update(c.Request.Context(), id, in)
+	if err != nil {
+		entityError(c, h.log, err)
+		return
+	}
+	c.JSON(http.StatusOK, x)
+}
+
+func (h orderItemHandler) delete(c *gin.Context) {
+	id, ok := pathID(c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	if err := h.s.Delete(c.Request.Context(), id); err != nil {
+		entityError(c, h.log, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

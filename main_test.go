@@ -217,3 +217,27 @@ func TestVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestAddExtra(t *testing.T) {
+	fakeHome(t)
+	dir := filepath.Join(t.TempDir(), "demo")
+	var out bytes.Buffer
+	if err := run([]string{"new", "--config", writeConfig(t), "--out", dir, "--offline", "--skip-tidy", "--no-git"}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("new: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := run([]string{"add", "extra", "docker", "github-actions", "--dir", dir, "--offline"}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("add extra: %v\n%s", err, out.String())
+	}
+	for _, want := range []string{"Added docker, github-actions", "created  Dockerfile", "created  .github/workflows/ci.yml", "updated  project.yaml"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "project.yaml")); !strings.Contains(string(b), "github-actions") {
+		t.Errorf("project.yaml does not list the extra:\n%s", b)
+	}
+	if err := run([]string{"add", "extra", "docker", "--dir", dir, "--offline"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "already has docker") {
+		t.Errorf("adding docker twice: err = %v", err)
+	}
+}

@@ -54,7 +54,11 @@ public record {{.E.Name}}Input(
             problems.add("{{.JSON}} must be a number with at most 15 digits before the point and 4 after it");
         }
 {{- end}}
-{{- if eq .Type "ref"}}
+{{- if and (eq .Type "ref") .Optional}}
+        if ({{.Java}} != null && {{.Java}} <= 0) {
+            problems.add("{{.JSON}} must be a positive id or null");
+        }
+{{- else if eq .Type "ref"}}
         if ({{.Java}} <= 0) {
             problems.add("{{.JSON}} is required");
         }

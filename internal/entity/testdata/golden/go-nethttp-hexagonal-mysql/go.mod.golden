@@ -1,0 +1,12 @@
+module github.com/MyagmardorjD/shop
+
+go 1.99
+
+require (
+	github.com/go-sql-driver/mysql v0.0.0-golden
+	github.com/golang-migrate/migrate/v4 v0.0.0-golden
+	github.com/techpartners-asia/logger-go v0.0.0-golden
+	github.com/techpartners-asia/qpay-go v0.0.0-golden
+	github.com/techpartners-asia/bonum-go v0.0.0-golden
+	github.com/techpartners-asia/golomt-api-go v0.0.0-golden
+)

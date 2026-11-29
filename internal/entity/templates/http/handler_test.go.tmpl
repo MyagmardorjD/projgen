@@ -50,9 +50,18 @@ func Test{{.E.Name}}Routes(t *testing.T) {
 		{"list", http.MethodGet, base + "?limit=10&offset=0", "", http.StatusOK, `"id":1`},
 {{- range .Refs}}
 		{"create with unknown {{.JSON}}", http.MethodPost, base, `{ {{- $.SampleJSON -}} ,"{{.JSON}}":999}`, http.StatusUnprocessableEntity, "{{.Target.Snake}} 999 does not exist"},
+{{- if .Self}}
+		{"create child", http.MethodPost, base, `{ {{- $.SampleJSON -}} ,"{{.JSON}}":1}`, http.StatusCreated, `"{{.JSON}}":1`},
+		{"list by {{.JSON}}", http.MethodGet, base + "?{{.JSON}}=1", "", http.StatusOK, `"id":2`},
+		{"list by other {{.JSON}}", http.MethodGet, base + "?{{.JSON}}=2", "", http.StatusOK, "[]"},
+		{"list by bad {{.JSON}}", http.MethodGet, base + "?{{.JSON}}=abc", "", http.StatusBadRequest, "invalid {{.JSON}}"},
+		{"update to its own child", http.MethodPut, base + "/1", `{ {{- $.SampleJSON -}} ,"{{.JSON}}":2}`, http.StatusUnprocessableEntity, "own ancestor"},
+		{"delete child", http.MethodDelete, base + "/2", "", http.StatusNoContent, ""},
+{{- else}}
 		{"list by {{.JSON}}", http.MethodGet, base + "?{{.JSON}}=1", "", http.StatusOK, `"id":1`},
 		{"list by other {{.JSON}}", http.MethodGet, base + "?{{.JSON}}=2", "", http.StatusOK, "[]"},
 		{"list by bad {{.JSON}}", http.MethodGet, base + "?{{.JSON}}=abc", "", http.StatusBadRequest, "invalid {{.JSON}}"},
+{{- end}}
 {{- end}}
 		{"update", http.MethodPut, base + "/1", valid, http.StatusOK, `"id":1`},
 		{"update missing", http.MethodPut, base + "/999", valid, http.StatusNotFound, "not found"},

@@ -1,0 +1,7 @@
+name: shop
+module: github.com/MyagmardorjD/shop
+language: go
+framework: fiber
+architecture: layered
+database: none
+extras: []

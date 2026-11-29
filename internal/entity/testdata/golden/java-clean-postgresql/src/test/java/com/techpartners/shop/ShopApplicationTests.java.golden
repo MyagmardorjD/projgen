@@ -1,0 +1,21 @@
+package com.techpartners.shop;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+
+/** Starts the whole application context to check the wiring. */
+// The pool connects lazily, so an unreachable database URL is enough here.
+// Flyway would connect on start, so it is off; MigrationTests covers it.
+// Redis connects lazily too.
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:postgresql://127.0.0.1:1/none",
+        "spring.flyway.enabled=false",
+        "app.jwt.secret=test-secret-0123456789-0123456789",
+        "spring.data.redis.url=redis://127.0.0.1:1",
+})
+class ShopApplicationTests {
+
+    @Test
+    void contextLoads() {
+    }
+}

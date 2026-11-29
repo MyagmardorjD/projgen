@@ -1,0 +1,105 @@
+package handler
+
+import (
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/labstack/echo/v4"
+
+	"github.com/MyagmardorjD/shop/internal/model"
+	service "github.com/MyagmardorjD/shop/internal/service"
+)
+
+// registerOrderItemRoutes adds the order_items CRUD routes under g.
+func registerOrderItemRoutes(g *echo.Group, s *service.OrderItemService, log *slog.Logger) {
+	if s == nil {
+		return
+	}
+	h := orderItemHandler{s: s, log: log}
+	g.POST("/order-items", h.create)
+	g.GET("/order-items", h.list)
+	g.GET("/order-items/:id", h.get)
+	g.PUT("/order-items/:id", h.update)
+	g.DELETE("/order-items/:id", h.delete)
+}
+
+type orderItemHandler struct {
+	s   *service.OrderItemService
+	log *slog.Logger
+}
+
+func (h orderItemHandler) create(c echo.Context) error {
+	var in model.OrderItemInput
+	if err := decodeBody(c.Response(), c.Request(), &in); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+	}
+	x, err := h.s.Create(c.Request().Context(), in)
+	if err != nil {
+		return entityError(c, h.log, err)
+	}
+	return c.JSON(http.StatusCreated, x)
+}
+
+func (h orderItemHandler) list(c echo.Context) error {
+	limit, offset := pageParams(c.QueryParam("limit"), c.QueryParam("offset"))
+	var f model.OrderItemFilter
+	if v := c.QueryParam("product_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid product_id"})
+		}
+		f.ProductID = id
+	}
+	if v := c.QueryParam("bundle_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid bundle_id"})
+		}
+		f.BundleID = id
+	}
+	items, err := h.s.List(c.Request().Context(), f, limit, offset)
+	if err != nil {
+		return entityError(c, h.log, err)
+	}
+	return c.JSON(http.StatusOK, items)
+}
+
+func (h orderItemHandler) get(c echo.Context) error {
+	id, ok := pathID(c.Param("id"))
+	if !ok {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid id"})
+	}
+	x, err := h.s.Get(c.Request().Context(), id)
+	if err != nil {
+		return entityError(c, h.log, err)
+	}
+	return c.JSON(http.StatusOK, x)
+}
+
+func (h orderItemHandler) update(c echo.Context) error {
+	id, ok := pathID(c.Param("id"))
+	if !ok {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid id"})
+	}
+	var in model.OrderItemInput
+	if err := decodeBody(c.Response(), c.Request(), &in); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+	}
+	x, err := h.s.Update(c.Request().Context(), id, in)
+	if err != nil {
+		return entityError(c, h.log, err)
+	}
+	return c.JSON(http.StatusOK, x)
+}
+
+func (h orderItemHandler) delete(c echo.Context) error {
+	id, ok := pathID(c.Param("id"))
+	if !ok {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid id"})
+	}
+	if err := h.s.Delete(c.Request().Context(), id); err != nil {
+		return entityError(c, h.log, err)
+	}
+	return c.NoContent(http.StatusNoContent)
+}

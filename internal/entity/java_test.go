@@ -57,9 +57,9 @@ func TestAddJava_AllCombinations(t *testing.T) {
 			if !res.Java || len(res.Manual) != 0 || len(res.Modified) != 0 {
 				t.Errorf("java = %v, manual = %v, modified = %v; Spring needs no wiring", res.Java, res.Manual, res.Modified)
 			}
-			wantFiles := 11
+			wantFiles := 12 // Product refers to itself, so it has a ProductFilter
 			if o.Database != "none" {
-				wantFiles = 14
+				wantFiles = 15
 			}
 			if len(res.Created) != wantFiles {
 				t.Errorf("created %d files, want %d: %v", len(res.Created), wantFiles, res.Created)

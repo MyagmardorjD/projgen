@@ -1,0 +1,9 @@
+// Package payment builds the payment gateway clients from the
+// configuration:
+//   - QPay V2 (github.com/techpartners-asia/qpay-go)
+//   - Bonum (github.com/techpartners-asia/bonum-go)
+//   - Golomt Bank eCommerce and SocialPay (github.com/techpartners-asia/golomt-api-go)
+//
+// Pass the clients to the services that take payments. Never log the
+// credentials, tokens or card data that go through them.
+package payment

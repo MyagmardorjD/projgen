@@ -1,0 +1,112 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/MyagmardorjD/shop/internal/domain"
+)
+
+const (
+	defaultOrderItemPageSize = 20
+	maxOrderItemPageSize     = 100
+)
+
+// OrderItemService holds the business rules for order_items.
+type OrderItemService struct {
+	repo          domain.OrderItemRepository
+	productLookup interface {
+		Get(ctx context.Context, id int64) (domain.Product, error)
+	}
+	bundleLookup interface {
+		Get(ctx context.Context, id int64) (domain.Product, error)
+	}
+}
+
+// NewOrderItemService checks that referred records exist through the
+// lookups; the services of the referred entities satisfy them.
+func NewOrderItemService(repo domain.OrderItemRepository, productLookup interface {
+	Get(ctx context.Context, id int64) (domain.Product, error)
+}, bundleLookup interface {
+	Get(ctx context.Context, id int64) (domain.Product, error)
+}) *OrderItemService {
+	return &OrderItemService{repo: repo, productLookup: productLookup, bundleLookup: bundleLookup}
+}
+
+// Create validates in and stores a new record.
+func (s *OrderItemService) Create(ctx context.Context, in domain.OrderItemInput) (domain.OrderItem, error) {
+	if err := in.Validate(); err != nil {
+		return domain.OrderItem{}, fmt.Errorf("%w: %w", domain.ErrValidation, err)
+	}
+	if err := s.checkRefs(ctx, 0, in); err != nil {
+		return domain.OrderItem{}, err
+	}
+	return s.repo.Create(ctx, in)
+}
+
+// Get returns one record or domain.ErrNotFound.
+func (s *OrderItemService) Get(ctx context.Context, id int64) (domain.OrderItem, error) {
+	if id <= 0 {
+		return domain.OrderItem{}, domain.ErrNotFound
+	}
+	return s.repo.Get(ctx, id)
+}
+
+// List returns one page ordered by id. limit defaults to 20 and is capped at 100.
+func (s *OrderItemService) List(ctx context.Context, f domain.OrderItemFilter, limit, offset int) ([]domain.OrderItem, error) {
+	if limit <= 0 {
+		limit = defaultOrderItemPageSize
+	}
+	if limit > maxOrderItemPageSize {
+		limit = maxOrderItemPageSize
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return s.repo.List(ctx, f, limit, offset)
+}
+
+// Update validates in and replaces the record's fields.
+func (s *OrderItemService) Update(ctx context.Context, id int64, in domain.OrderItemInput) (domain.OrderItem, error) {
+	if err := in.Validate(); err != nil {
+		return domain.OrderItem{}, fmt.Errorf("%w: %w", domain.ErrValidation, err)
+	}
+	if id <= 0 {
+		return domain.OrderItem{}, domain.ErrNotFound
+	}
+	if err := s.checkRefs(ctx, id, in); err != nil {
+		return domain.OrderItem{}, err
+	}
+	return s.repo.Update(ctx, id, in)
+}
+
+// Delete removes the record or returns domain.ErrNotFound.
+func (s *OrderItemService) Delete(ctx context.Context, id int64) error {
+	if id <= 0 {
+		return domain.ErrNotFound
+	}
+	return s.repo.Delete(ctx, id)
+}
+
+// checkRefs reports every referred record that does not exist as a
+// validation error. id is the record being updated, 0 on create.
+func (s *OrderItemService) checkRefs(ctx context.Context, id int64, in domain.OrderItemInput) error {
+	var errs []error
+	if _, err := s.productLookup.Get(ctx, in.ProductID); errors.Is(err, domain.ErrNotFound) {
+		errs = append(errs, fmt.Errorf("product_id: product %d does not exist", in.ProductID))
+	} else if err != nil {
+		return err
+	}
+	if in.BundleID != nil {
+		if _, err := s.bundleLookup.Get(ctx, *in.BundleID); errors.Is(err, domain.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("bundle_id: product %d does not exist", *in.BundleID))
+		} else if err != nil {
+			return err
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%w: %w", domain.ErrValidation, errors.Join(errs...))
+	}
+	return nil
+}

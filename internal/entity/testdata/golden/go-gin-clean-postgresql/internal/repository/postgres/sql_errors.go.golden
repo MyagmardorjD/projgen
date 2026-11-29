@@ -1,0 +1,17 @@
+package postgres
+
+import (
+	"errors"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// Shared by every entity repository. Generated once by projgen add entity.
+
+// isForeignKeyViolation reports whether err is the database refusing a write
+// because of a foreign key: deleting a row others refer to, or referring to
+// a row that does not exist.
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+}

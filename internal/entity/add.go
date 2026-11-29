@@ -68,6 +68,8 @@ type FieldData struct {
 	Index        string // idx_orders_customer_id
 	SeedVar      string // repository test variable holding a stored Customer's id
 	MapsConflict bool   // the target's Go repository reports a blocked delete as ErrConflict
+	Self         bool   // the ref points at the entity itself (always optional)
+	JavaDepth    string // MAX_PARENT_DEPTH: bounds the ancestor walk of a self ref
 }
 
 // Seed is a row the repository test inserts so that ref fields have
@@ -99,6 +101,23 @@ type Data struct {
 	HasDecimal    bool   // some field is a decimal
 	Refs          []FieldData
 	Seeds         []Seed
+}
+
+// Lookups are the refs to other entities, which the service checks through
+// their repository or service; a ref to the entity itself uses its own.
+func (d Data) Lookups() []FieldData {
+	var out []FieldData
+	for _, r := range d.Refs {
+		if !r.Self {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// HasOptionalRef reports whether some ref may be empty.
+func (d Data) HasOptionalRef() bool {
+	return slices.ContainsFunc(d.Refs, func(r FieldData) bool { return r.Optional })
 }
 
 // Result lists what Add did.
@@ -269,6 +288,17 @@ func newData(o options.Options, s Spec) Data {
 			fd.FK = "fk_" + d.E.Table + "_" + col
 			fd.Index = "idx_" + d.E.Table + "_" + col
 			fd.SeedVar = seedVar(fd.Target.Table)
+			fd.Self = f.Self(s.Name)
+			fd.JavaDepth = "MAX_" + strings.ToUpper(f.Name) + "_DEPTH"
+			if f.Optional {
+				// Nullable: Go *int64, Java Long left null when absent.
+				fd.GoType, fd.Sample = "*int64", "ref"+d.E.Name+"ID(1)"
+				fd.JavaType, fd.JavaBoxed, fd.JavaZero = "Long", "Long", ""
+			}
+			if fd.Self {
+				// Nothing exists to point at before the first record.
+				fd.Sample, fd.SampleJSON, fd.JavaSample = "nil", "null", "null"
+			}
 		}
 		d.Fields = append(d.Fields, fd)
 		sel = append(sel, col)
@@ -514,7 +544,7 @@ func wiring(dir string, d Data) ([]edit, []string, error) {
 	// A ref is checked through the referred entity's service, which main.go
 	// has wired already because that entity was added first.
 	var lookups string
-	for _, r := range d.Refs {
+	for _, r := range d.Lookups() {
 		lookups += ", deps." + r.Target.Plural
 	}
 	wireLine := fmt.Sprintf("deps.%s = %s.New%sService(%s.New%sRepository(%s)%s)", d.E.Plural, svc, d.E.Name, repo, d.E.Name, repoArg, lookups)
@@ -559,7 +589,7 @@ func wiring(dir string, d Data) ([]edit, []string, error) {
 	} else {
 		manual = append(manual, fmt.Sprintf("%s: before the server starts (import %s %q):\n    %s", mainPath, repo, d.P["db"].Import, wireLine))
 	}
-	for _, r := range d.Refs {
+	for _, r := range d.Lookups() {
 		if !bytes.Contains(mainSrc, []byte("deps."+r.Target.Plural+" = ")) {
 			manual = append(manual, fmt.Sprintf("%s: set deps.%s before deps.%s; %s checks %s through it",
 				mainPath, r.Target.Plural, d.E.Plural, d.E.Name, r.JSON))

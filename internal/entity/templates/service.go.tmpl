@@ -14,26 +14,30 @@ import (
 const (
 	default{{.E.Name}}PageSize = 20
 	max{{.E.Name}}PageSize     = 100
+{{- range .Refs}}{{if .Self}}
+	// max{{$.E.Name}}{{.RefGo}}Depth bounds the walk up the {{.Name}} chain on update.
+	max{{$.E.Name}}{{.RefGo}}Depth = 1000
+{{- end}}{{end}}
 )
 
 // {{.E.Name}}Service holds the business rules for {{.E.Table}}.
 type {{.E.Name}}Service struct {
 	repo {{$d}}.{{.E.Name}}Repository
-{{- range .Refs}}
+{{- range .Lookups}}
 	{{.RefVar}}Lookup interface {
 		Get(ctx context.Context, id int64) ({{$d}}.{{.Target.Name}}, error)
 	}
 {{- end}}
 }
-{{- if .Refs}}
+{{- if .Lookups}}
 
 // New{{.E.Name}}Service checks that referred records exist through the
 // lookups; the services of the referred entities satisfy them.
 func New{{.E.Name}}Service(repo {{$d}}.{{.E.Name}}Repository
-{{- range .Refs}}, {{.RefVar}}Lookup interface {
+{{- range .Lookups}}, {{.RefVar}}Lookup interface {
 	Get(ctx context.Context, id int64) ({{$d}}.{{.Target.Name}}, error)
 }{{end}}) *{{.E.Name}}Service {
-	return &{{.E.Name}}Service{repo: repo{{range .Refs}}, {{.RefVar}}Lookup: {{.RefVar}}Lookup{{end}}}
+	return &{{.E.Name}}Service{repo: repo{{range .Lookups}}, {{.RefVar}}Lookup: {{.RefVar}}Lookup{{end}}}
 }
 {{- else}}
 
@@ -51,7 +55,7 @@ func (s *{{.E.Name}}Service) Create(ctx context.Context, in {{$d}}.{{.E.Name}}In
 	in = in.Normalize()
 {{- end}}
 {{- if .Refs}}
-	if err := s.checkRefs(ctx, in); err != nil {
+	if err := s.checkRefs(ctx, 0, in); err != nil {
 		return {{$d}}.{{.E.Name}}{}, err
 	}
 {{- end}}
@@ -92,7 +96,7 @@ func (s *{{.E.Name}}Service) Update(ctx context.Context, id int64, in {{$d}}.{{.
 		return {{$d}}.{{.E.Name}}{}, {{$d}}.ErrNotFound
 	}
 {{- if .Refs}}
-	if err := s.checkRefs(ctx, in); err != nil {
+	if err := s.checkRefs(ctx, id, in); err != nil {
 		return {{$d}}.{{.E.Name}}{}, err
 	}
 {{- end}}
@@ -108,15 +112,46 @@ func (s *{{.E.Name}}Service) Delete(ctx context.Context, id int64) error {
 }
 {{- if .Refs}}
 
-// checkRefs reports every referred record that does not exist as a validation error.
-func (s *{{.E.Name}}Service) checkRefs(ctx context.Context, in {{$d}}.{{.E.Name}}Input) error {
+// checkRefs reports every referred record that does not exist as a
+// validation error. id is the record being updated, 0 on create.
+func (s *{{.E.Name}}Service) checkRefs(ctx context.Context, id int64, in {{$d}}.{{.E.Name}}Input) error {
 	var errs []error
 {{- range .Refs}}
-	if _, err := s.{{.RefVar}}Lookup.Get(ctx, in.{{.Go}}); errors.Is(err, {{$d}}.ErrNotFound) {
+{{- $get := printf "s.%sLookup.Get" .RefVar}}
+{{- if .Self}}{{$get = "s.repo.Get"}}{{end}}
+{{- if .Optional}}
+	if in.{{.Go}} != nil {
+		if _, err := {{$get}}(ctx, *in.{{.Go}}); errors.Is(err, {{$d}}.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("{{.JSON}}: {{.Target.Snake}} %d does not exist", *in.{{.Go}}))
+		} else if err != nil {
+			return err
+		}
+	}
+{{- else}}
+	if _, err := {{$get}}(ctx, in.{{.Go}}); errors.Is(err, {{$d}}.ErrNotFound) {
 		errs = append(errs, fmt.Errorf("{{.JSON}}: {{.Target.Snake}} %d does not exist", in.{{.Go}}))
 	} else if err != nil {
 		return err
 	}
+{{- end}}
+{{- if .Self}}
+	// Walk up from the new {{.JSON}}: meeting id again would make a loop.
+	for next, depth := in.{{.Go}}, 0; id > 0 && next != nil; depth++ {
+		if *next == id {
+			errs = append(errs, errors.New("{{.JSON}}: a {{$.E.Snake}} cannot be its own ancestor"))
+			break
+		}
+		if depth == max{{$.E.Name}}{{.RefGo}}Depth {
+			errs = append(errs, fmt.Errorf("{{.JSON}}: more than %d levels of {{.Name}}", max{{$.E.Name}}{{.RefGo}}Depth))
+			break
+		}
+		up, err := s.repo.Get(ctx, *next)
+		if err != nil {
+			break // a missing {{.JSON}} is reported above
+		}
+		next = up.{{.Go}}
+	}
+{{- end}}
 {{- end}}
 	if len(errs) > 0 {
 		return fmt.Errorf("%w: %w", {{$d}}.ErrValidation, errors.Join(errs...))

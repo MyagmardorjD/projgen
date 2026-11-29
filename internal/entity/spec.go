@@ -16,7 +16,11 @@ type Field struct {
 	Type     string // string | text | int | int64 | float | decimal | bool | time | ref
 	Required bool   // strings must be non-empty
 	Ref      string // for ref: the entity referred to, as typed: "Customer"
+	Optional bool   // for ref: the column is nullable and the record may refer to nothing
 }
+
+// Self reports whether a ref field refers to the entity it belongs to.
+func (f Field) Self(entity string) bool { return f.Type == "ref" && pascal(f.Ref) == pascal(entity) }
 
 // Column is the field's column and JSON name: a ref "customer" is stored in customer_id.
 func (f Field) Column() string {
@@ -49,7 +53,8 @@ var reserved = []string{"all", "and", "as", "by", "case", "check", "column", "de
 	"groups", "keys", "rows"} // reserved table names in MySQL 8
 
 // Parse reads "Product" and "name:string:required" style arguments. A ref
-// field, "customer:ref" or "owner:ref:User", refers to an existing entity.
+// field, "customer:ref" or "owner:ref:User", refers to an existing entity;
+// "parent:ref:Category:optional" may be empty and may refer to the entity itself.
 func Parse(name string, args []string) (Spec, error) {
 	var errs []error
 	if !entityRe.MatchString(name) {
@@ -64,16 +69,28 @@ func Parse(name string, args []string) (Spec, error) {
 	seen := map[string]bool{}
 	for _, a := range args {
 		parts := strings.Split(a, ":")
-		if len(parts) < 2 || len(parts) > 3 {
+		if len(parts) < 2 || len(parts) > 4 || len(parts) == 4 && parts[1] != "ref" {
 			errs = append(errs, fmt.Errorf("field %q: use name:type or name:type:required", a))
 			continue
 		}
 		f := Field{Name: parts[0], Type: parts[1]}
 		if f.Type == "ref" {
-			// A ref is always required; "required" is accepted and changes nothing.
+			// name:ref[:Entity][:required|:optional]. A ref is required unless
+			// marked optional; "required" is accepted and changes nothing.
 			f.Ref = f.Name
-			if len(parts) == 3 && parts[2] != "required" {
-				f.Ref = parts[2]
+			mods := parts[2:]
+			if len(mods) > 0 && mods[0] != "required" && mods[0] != "optional" {
+				f.Ref, mods = mods[0], mods[1:]
+			}
+			switch {
+			case len(mods) > 1:
+				errs = append(errs, fmt.Errorf("field %q: use name:ref, name:ref:Entity, and :optional at the end", a))
+				continue
+			case len(mods) == 1 && mods[0] == "optional":
+				f.Optional = true
+			case len(mods) == 1 && mods[0] != "required":
+				errs = append(errs, fmt.Errorf("field %q: a ref takes :optional or :required at the end", a))
+				continue
 			}
 		} else if len(parts) == 3 {
 			if parts[2] != "required" {
@@ -99,8 +116,9 @@ func Parse(name string, args []string) (Spec, error) {
 				f.Name, strings.TrimSuffix(f.Name, "_id"), f.Name))
 		case f.Type == "ref" && !entityRe.MatchString(f.Ref):
 			errs = append(errs, fmt.Errorf("field %q: %q is not an entity name, e.g. customer:ref:Customer", f.Name, f.Ref))
-		case f.Type == "ref" && entityRe.MatchString(name) && pascal(f.Ref) == pascal(name):
-			errs = append(errs, fmt.Errorf("field %q: an entity cannot refer to itself yet", f.Name))
+		case f.Type == "ref" && !f.Optional && entityRe.MatchString(name) && pascal(f.Ref) == pascal(name):
+			errs = append(errs, fmt.Errorf("field %q: a ref to the entity itself must be optional, or the first record could not be created: %s:ref:%s:optional",
+				f.Name, f.Name, f.Ref))
 		case seen[col]:
 			errs = append(errs, fmt.Errorf("field %q listed twice", col))
 		}

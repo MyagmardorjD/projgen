@@ -22,6 +22,14 @@ func resolveRefs(dir string, d *Data) ([]edit, []string, error) {
 		return nil, nil, nil
 	}
 	for i, r := range d.Refs {
+		d.Refs[i].MapsConflict = d.HasDB && !d.Java && !r.Optional
+		if len(r.FK) > maxIdentifier || len(r.Index) > maxIdentifier {
+			return nil, nil, fmt.Errorf("field %q: constraint name %s is longer than %d characters; use a shorter entity or field name",
+				r.Name, r.FK, maxIdentifier)
+		}
+		if r.Self {
+			continue // the entity is being created now
+		}
 		file := r.Target.Snake + ".go"
 		if d.Java {
 			file = r.Target.Name + ".java"
@@ -30,18 +38,13 @@ func resolveRefs(dir string, d *Data) ([]edit, []string, error) {
 			return nil, nil, fmt.Errorf("field %q refers to %s, which this project does not have; add it first: projgen add entity %s ...",
 				r.Name, r.Target.Name, r.Target.Name)
 		}
-		if len(r.FK) > maxIdentifier || len(r.Index) > maxIdentifier {
-			return nil, nil, fmt.Errorf("field %q: constraint name %s is longer than %d characters; use a shorter entity or field name",
-				r.Name, r.FK, maxIdentifier)
-		}
-		d.Refs[i].MapsConflict = d.HasDB && !d.Java
 	}
 	if !d.HasDB {
 		return nil, nil, nil
 	}
 
 	var tables []string
-	for _, r := range d.Refs {
+	for _, r := range d.Lookups() {
 		tables = append(tables, r.Target.Table)
 	}
 	seeds, err := planSeeds(dir, d.Java, d.Opt.Database == "postgresql", tables)
@@ -199,6 +202,8 @@ func planSeeds(dir string, java, pg bool, tables []string) ([]Seed, error) {
 // conflictEdits makes files generated before refs existed answer 409 when a
 // delete is blocked by a foreign key. Files that already do are left alone;
 // files that changed too much to patch are reported as manual steps.
+// Optional refs never block a delete, but the shared files are still patched
+// so that a required ref added later answers 409 too.
 func conflictEdits(dir string, d Data) ([]edit, []string, error) {
 	var edits []edit
 	var manual []string
@@ -242,9 +247,14 @@ func conflictEdits(dir string, d Data) ([]edit, []string, error) {
 	}
 
 	for _, r := range d.Refs {
+		if r.Optional {
+			continue // ON DELETE SET NULL: deleting the parent is never blocked
+		}
 		rel := d.P["db"].Dir + "/" + r.Target.Snake + "_repository.go"
 		src, ok := read(rel)
-		if !ok || bytes.Contains(src, []byte("isForeignKeyViolation")) || slices.ContainsFunc(edits, func(e edit) bool { return e.path == rel }) {
+		// ErrConflict, not isForeignKeyViolation: a parent with refs of its own
+		// uses the latter in Create too.
+		if !ok || bytes.Contains(src, []byte(dom+".ErrConflict")) || slices.ContainsFunc(edits, func(e edit) bool { return e.path == rel }) {
 			continue
 		}
 		out, ok := patchDelete(src, r.Target, dom)

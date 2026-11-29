@@ -128,7 +128,7 @@ class Jdbc{{.E.Name}}RepositoryTest {
 {{- end}}
 
     private {{if not .Seeds}}static {{end}}{{.E.Name}}Input sample() {
-        return new {{.E.Name}}Input({{range $i, $f := .Fields}}{{if $i}}, {{end}}{{if $f.Ref}}{{$f.SeedVar}}{{else}}{{$f.JavaSample}}{{end}}{{end}});
+        return new {{.E.Name}}Input({{range $i, $f := .Fields}}{{if $i}}, {{end}}{{if $f.Self}}null{{else if $f.Ref}}{{$f.SeedVar}}{{else}}{{$f.JavaSample}}{{end}}{{end}});
     }
 
     @Test
@@ -136,16 +136,35 @@ class Jdbc{{.E.Name}}RepositoryTest {
         {{.E.Name}} created = repo.create(sample());
         assertThat(created.id()).isPositive();
 {{- range .Fields}}
+{{- if .Self}}
+        assertThat(created.{{.Java}}()).isNull();
+{{- else}}
         assertThat(created.{{.Java}}()).isEqualTo({{if .Ref}}{{.SeedVar}}{{else}}{{.JavaSample}}{{end}});
+{{- end}}
 {{- end}}
         assertThat(repo.get(created.id())).isEqualTo(created);
         assertThat(repo.list({{if .Refs}}new {{.E.Name}}Filter({{range $i, $f := .Refs}}{{if $i}}, {{end}}0{{end}}), {{end}}10, 0)).extracting({{.E.Name}}::id).contains(created.id());
 {{- range $r := .Refs}}
+{{- if $r.Self}}
+        {{$.E.Name}} child = repo.create(new {{$.E.Name}}Input({{range $i, $f := $.Fields}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}created.id(){{else if $f.Self}}null{{else if $f.Ref}}{{$f.SeedVar}}{{else}}{{$f.JavaSample}}{{end}}{{end}}));
+        assertThat(child.{{$r.Java}}()).isEqualTo(created.id());
+        assertThat(repo.list(new {{$.E.Name}}Filter({{range $i, $f := $.Refs}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}created.id(){{else}}0{{end}}{{end}}), 10, 0))
+                .extracting({{$.E.Name}}::id).containsExactly(child.id());
+        {{$.E.Name}} parent = repo.create(sample());
+        {{$.E.Name}} orphan = repo.create(new {{$.E.Name}}Input({{range $i, $f := $.Fields}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}parent.id(){{else if $f.Self}}null{{else if $f.Ref}}{{$f.SeedVar}}{{else}}{{$f.JavaSample}}{{end}}{{end}}));
+        repo.delete(parent.id()); // ON DELETE SET NULL
+        assertThat(repo.get(orphan.id()).{{$r.Java}}()).isNull();
+        repo.delete(child.id());
+        repo.delete(orphan.id());
+{{- else}}
         assertThat(repo.list(new {{$.E.Name}}Filter({{range $i, $f := $.Refs}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}{{$r.SeedVar}}{{else}}0{{end}}{{end}}), 10, 0))
                 .extracting({{$.E.Name}}::id).containsExactly(created.id());
         assertThat(repo.list(new {{$.E.Name}}Filter({{range $i, $f := $.Refs}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}{{$r.SeedVar}} + 1000{{else}}0{{end}}{{end}}), 10, 0)).isEmpty();
+{{- if not $r.Optional}}
         assertThatThrownBy(() -> new Jdbc{{$r.Target.Name}}Repository(jdbc).delete({{$r.SeedVar}}))
                 .isInstanceOf(DataIntegrityViolationException.class);
+{{- end}}
+{{- end}}
 {{- end}}
 
         {{.E.Name}} updated = repo.update(created.id(), sample());

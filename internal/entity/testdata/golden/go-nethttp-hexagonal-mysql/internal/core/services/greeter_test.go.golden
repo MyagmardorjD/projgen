@@ -1,0 +1,37 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/MyagmardorjD/shop/internal/core/domain"
+)
+
+func TestGreeter_Greet(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      string
+		want    string
+		wantErr error
+	}{
+		{"default", "", "Hello, World!", nil},
+		{"trims spaces", "  Bat  ", "Hello, Bat!", nil},
+		{"cyrillic", "Сараа", "Hello, Сараа!", nil},
+		{"at limit", strings.Repeat("a", domain.MaxNameLength), "Hello, " + strings.Repeat("a", domain.MaxNameLength) + "!", nil},
+		{"too long", strings.Repeat("a", domain.MaxNameLength+1), "", domain.ErrNameTooLong},
+	}
+	g := NewGreeter()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := g.Greet(context.Background(), tt.in)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got.Message != tt.want {
+				t.Errorf("message = %q, want %q", got.Message, tt.want)
+			}
+		})
+	}
+}

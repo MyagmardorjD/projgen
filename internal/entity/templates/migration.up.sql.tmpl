@@ -3,12 +3,12 @@
 CREATE TABLE {{.E.Table}} (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 {{- range .Fields}}
-    {{.Column}} {{.SQLType}} NOT NULL,
+    {{.Column}} {{.SQLType}}{{if not .Optional}} NOT NULL{{end}},
 {{- end}}
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 {{- range .Refs}},
-    CONSTRAINT {{.FK}} FOREIGN KEY ({{.Column}}) REFERENCES {{.Target.Table}} (id)
+    CONSTRAINT {{.FK}} FOREIGN KEY ({{.Column}}) REFERENCES {{.Target.Table}} (id){{if .Optional}} ON DELETE SET NULL{{end}}
 {{- end}}
 );
 {{- range .Refs}}
@@ -18,12 +18,12 @@ CREATE INDEX {{.Index}} ON {{$.E.Table}} ({{.Column}});
 CREATE TABLE {{.E.Table}} (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
 {{- range .Fields}}
-    {{.Column}} {{.SQLType}} NOT NULL,
+    {{.Column}} {{.SQLType}}{{if not .Optional}} NOT NULL{{end}},
 {{- end}}
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
 {{- range .Refs}},
-    CONSTRAINT {{.FK}} FOREIGN KEY ({{.Column}}) REFERENCES {{.Target.Table}} (id)
+    CONSTRAINT {{.FK}} FOREIGN KEY ({{.Column}}) REFERENCES {{.Target.Table}} (id){{if .Optional}} ON DELETE SET NULL{{end}}
 {{- end}}
 );
 {{- end}}

@@ -1,0 +1,135 @@
+// Package config reads service settings from environment variables.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+)
+
+// Config holds every setting the service needs.
+type Config struct {
+	ServiceName string
+	Env         string
+	Port        string
+	LogLevel    string
+	DatabaseURL string
+	// MigrateOnStart applies pending migrations before serving (MIGRATE_ON_START, default true).
+	MigrateOnStart bool
+	QPay           QPay
+	Bonum          Bonum
+	Golomt         Golomt
+}
+
+// QPay holds the QPay V2 merchant settings. Never log Password.
+type QPay struct {
+	Username    string // QPAY_USERNAME (client_id)
+	Password    string // QPAY_PASSWORD (client_secret)
+	Endpoint    string // QPAY_ENDPOINT, sandbox by default
+	CallbackURL string // QPAY_CALLBACK_URL, where QPay reports payments
+	InvoiceCode string // QPAY_INVOICE_CODE
+	MerchantID  string // QPAY_MERCHANT_ID, optional
+}
+
+// Bonum holds the Bonum payment gateway settings. Never log the secrets.
+type Bonum struct {
+	Env         string // BONUM_ENV: sandbox or production
+	AppSecret   string // BONUM_APP_SECRET
+	TerminalID  string // BONUM_TERMINAL_ID
+	ChecksumKey string // BONUM_CHECKSUM_KEY verifies webhooks; optional
+}
+
+// Golomt holds the Golomt Bank settings. Each service is used only when all
+// of its variables are set, and at least one must be. Never log the secrets.
+type Golomt struct {
+	EcommerceURL    string // GOLOMT_ECOMMERCE_URL
+	EcommerceSecret string // GOLOMT_ECOMMERCE_SECRET (HMAC key)
+	EcommerceToken  string // GOLOMT_ECOMMERCE_TOKEN (bearer token)
+
+	SocialPayURL      string // GOLOMT_SOCIALPAY_URL
+	SocialPayTerminal string // GOLOMT_SOCIALPAY_TERMINAL
+	SocialPaySecret   string // GOLOMT_SOCIALPAY_SECRET
+}
+
+// Ecommerce reports whether the eCommerce service is configured.
+func (g Golomt) Ecommerce() bool {
+	return g.EcommerceURL != "" && g.EcommerceSecret != "" && g.EcommerceToken != ""
+}
+
+// SocialPay reports whether the SocialPay service is configured.
+func (g Golomt) SocialPay() bool {
+	return g.SocialPayURL != "" && g.SocialPayTerminal != "" && g.SocialPaySecret != ""
+}
+
+// Load reads the configuration. Secrets come only from the environment.
+func Load() (Config, error) {
+	c := Config{
+		ServiceName: getenv("SERVICE_NAME", "shop"),
+		Env:         getenv("APP_ENV", "dev"),
+		Port:        getenv("PORT", "8080"),
+		LogLevel:    getenv("LOG_LEVEL", "INFO"),
+		DatabaseURL: os.Getenv("DATABASE_URL"),
+		QPay: QPay{
+			Username:    os.Getenv("QPAY_USERNAME"),
+			Password:    os.Getenv("QPAY_PASSWORD"),
+			Endpoint:    getenv("QPAY_ENDPOINT", "https://merchant-sandbox.qpay.mn/v2"),
+			CallbackURL: os.Getenv("QPAY_CALLBACK_URL"),
+			InvoiceCode: os.Getenv("QPAY_INVOICE_CODE"),
+			MerchantID:  os.Getenv("QPAY_MERCHANT_ID"),
+		},
+		Bonum: Bonum{
+			Env:         getenv("BONUM_ENV", "sandbox"),
+			AppSecret:   os.Getenv("BONUM_APP_SECRET"),
+			TerminalID:  os.Getenv("BONUM_TERMINAL_ID"),
+			ChecksumKey: os.Getenv("BONUM_CHECKSUM_KEY"),
+		},
+		Golomt: Golomt{
+			EcommerceURL:      getenv("GOLOMT_ECOMMERCE_URL", "https://ecommerce.golomtbank.com"),
+			EcommerceSecret:   os.Getenv("GOLOMT_ECOMMERCE_SECRET"),
+			EcommerceToken:    os.Getenv("GOLOMT_ECOMMERCE_TOKEN"),
+			SocialPayURL:      os.Getenv("GOLOMT_SOCIALPAY_URL"),
+			SocialPayTerminal: os.Getenv("GOLOMT_SOCIALPAY_TERMINAL"),
+			SocialPaySecret:   os.Getenv("GOLOMT_SOCIALPAY_SECRET"),
+		},
+	}
+	if _, err := strconv.Atoi(c.Port); err != nil {
+		return Config{}, fmt.Errorf("config: PORT %q is not a number", c.Port)
+	}
+	migrate, err := strconv.ParseBool(getenv("MIGRATE_ON_START", "true"))
+	if err != nil {
+		return Config{}, fmt.Errorf("config: MIGRATE_ON_START %q is not true or false", os.Getenv("MIGRATE_ON_START"))
+	}
+	c.MigrateOnStart = migrate
+	if c.DatabaseURL == "" {
+		return Config{}, fmt.Errorf("config: DATABASE_URL is required")
+	}
+	var missing []error
+	for _, kv := range [][2]string{{"QPAY_USERNAME", c.QPay.Username}, {"QPAY_PASSWORD", c.QPay.Password},
+		{"QPAY_CALLBACK_URL", c.QPay.CallbackURL}, {"QPAY_INVOICE_CODE", c.QPay.InvoiceCode}} {
+		if kv[1] == "" {
+			missing = append(missing, fmt.Errorf("config: %s is required", kv[0]))
+		}
+	}
+	if c.Bonum.Env != "sandbox" && c.Bonum.Env != "production" {
+		missing = append(missing, fmt.Errorf("config: BONUM_ENV %q is not sandbox or production", c.Bonum.Env))
+	}
+	if c.Bonum.AppSecret == "" || c.Bonum.TerminalID == "" {
+		missing = append(missing, errors.New("config: BONUM_APP_SECRET and BONUM_TERMINAL_ID are required"))
+	}
+	if !c.Golomt.Ecommerce() && !c.Golomt.SocialPay() {
+		missing = append(missing, errors.New("config: set GOLOMT_ECOMMERCE_SECRET and GOLOMT_ECOMMERCE_TOKEN, "+
+			"or GOLOMT_SOCIALPAY_URL, GOLOMT_SOCIALPAY_TERMINAL and GOLOMT_SOCIALPAY_SECRET"))
+	}
+	if err := errors.Join(missing...); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+func getenv(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
+}
