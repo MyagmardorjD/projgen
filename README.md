@@ -3,6 +3,8 @@
 [![ci](https://github.com/MyagmardorjD/projgen/actions/workflows/ci.yml/badge.svg)](https://github.com/MyagmardorjD/projgen/actions/workflows/ci.yml)
 [![e2e](https://github.com/MyagmardorjD/projgen/actions/workflows/e2e.yml/badge.svg)](https://github.com/MyagmardorjD/projgen/actions/workflows/e2e.yml)
 
+[English](README.en.md) | Монгол
+
 Хөгжүүлэгчийн сонгосон технологиор (хэл, framework, архитектур, өгөгдлийн сан) шууд ажилладаг төслийн суурийг үүсгэдэг хэрэгсэл. Вэб интерфейс болон CLI-тэй.
 
 | Хэл | Framework | Build |
@@ -352,6 +354,8 @@ go test ./...                          # хурдан тестүүд
 PROJGEN_E2E=1 go test ./internal/generator -run BuildAndTest -timeout 30m
 ```
 
+Сүүлийнх нь 36 хослол бүрийг үүсгээд `go mod tidy`, `go vet`, `go test` ажиллуулна (интернэт хэрэгтэй). `PROJGEN_E2E_LATEST=1` нэмбэл binary-д суулгасан биш, албан ёсны эх сурвалжийн хамгийн сүүлийн хувилбаруудаар шалгана.
+
 ### Fuzz тест
 
 Хэрэглэгчийн оруулгыг уншдаг функцуудад fuzz тест бий. `go test ./...` тэдгээрийн seed-ийг ажиллуулна, e2e workflow 7 хоног бүр шинэ оролт хайна:
@@ -379,8 +383,6 @@ git diff internal/entity/testdata
 ```
 
 Snapshot-ууд технологийн хувилбараас хамаардаггүй (хувилбаруудыг `v0.0.0-golden` г.м. орлуулдаг), тиймээс `projgen update` эсвэл Dependabot тэдгээрийг өөрчлөхгүй. Migration-ий огноог дарааллын дугаараар (`00000000000001_init.up.sql`) солино. Файл бүр `.golden` төгсгөлтэй тул доторх `.gitignore`, `go.mod`, `pom.xml` зэрэгт git болон бусад хэрэгсэл хамаарахгүй.
-
-Сүүлийнх нь 36 хослол бүрийг үүсгээд `go mod tidy`, `go vet`, `go test` ажиллуулна (интернэт хэрэгтэй). `PROJGEN_E2E_LATEST=1` нэмбэл binary-д суулгасан биш, албан ёсны эх сурвалжийн хамгийн сүүлийн хувилбаруудаар шалгана.
 
 ### CI (GitHub Actions)
 
