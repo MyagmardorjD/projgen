@@ -25,7 +25,13 @@ func TestParse_Refs(t *testing.T) {
 		{"explicit entity", "Post", []string{"author:ref:Person"}, "Person", ""},
 		{"required changes nothing", "order_item", []string{"product:ref:required"}, "product", ""},
 		{"_id suffix", "order_item", []string{"product_id:ref"}, "", "without _id"},
-		{"itself", "Category", []string{"parent:ref:Category"}, "", "itself"},
+		{"itself", "Category", []string{"parent:ref:Category"}, "", "must be optional"},
+		{"itself optional", "Category", []string{"parent:ref:Category:optional"}, "Category", ""},
+		{"optional", "Post", []string{"editor:ref:Person:optional"}, "Person", ""},
+		{"optional named after the entity", "order_item", []string{"coupon:ref:optional"}, "coupon", ""},
+		{"bad ref modifier", "Post", []string{"editor:ref:Person:unique"}, "", ":optional or :required"},
+		{"too many ref parts", "Post", []string{"editor:ref:Person:optional:x"}, "", "name:type"},
+		{"four parts on a non-ref", "Post", []string{"title:string:required:x"}, "", "name:type"},
 		{"bad entity", "Post", []string{"author:ref:1x"}, "", "not an entity name"},
 		{"column clash", "order_item", []string{"product:ref", "product_id:int"}, "", "twice"},
 	}
@@ -43,6 +49,9 @@ func TestParse_Refs(t *testing.T) {
 			}
 			if f := s.Fields[0]; f.Ref != tt.target || f.Column() != f.Name+"_id" {
 				t.Errorf("ref = %q, column = %q", f.Ref, f.Column())
+			}
+			if want := strings.HasSuffix(tt.fields[0], ":optional"); s.Fields[0].Optional != want {
+				t.Errorf("optional = %v, want %v", s.Fields[0].Optional, want)
 			}
 		})
 	}

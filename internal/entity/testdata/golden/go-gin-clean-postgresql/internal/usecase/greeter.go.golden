@@ -1,0 +1,27 @@
+// Package usecase contains the business logic of shop.
+package usecase
+
+import (
+	"context"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/MyagmardorjD/shop/internal/domain"
+)
+
+// Greeter is the example service. Replace it with your own use cases.
+type Greeter struct{}
+
+func NewGreeter() *Greeter { return &Greeter{} }
+
+// Greet builds a greeting for name, defaulting to "World".
+func (g *Greeter) Greet(_ context.Context, name string) (domain.Greeting, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "World"
+	}
+	if utf8.RuneCountInString(name) > domain.MaxNameLength {
+		return domain.Greeting{}, domain.ErrNameTooLong
+	}
+	return domain.Greeting{Message: "Hello, " + name + "!"}, nil
+}

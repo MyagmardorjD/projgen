@@ -1,0 +1,80 @@
+package com.techpartners.shop.repository;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.techpartners.shop.domain.NotFoundException;
+import com.techpartners.shop.domain.Product;
+import com.techpartners.shop.domain.ProductFilter;
+import com.techpartners.shop.domain.ProductInput;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Objects;
+import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+/**
+ * Runs the repository against TEST_DATABASE_URL (a JDBC URL, with
+ * TEST_DATABASE_USER and TEST_DATABASE_PASSWORD). Use a throwaway database:
+ * the products table is migrated by Flyway and emptied. Skipped when the variable is not set.
+ */
+@EnabledIfEnvironmentVariable(named = "TEST_DATABASE_URL", matches = ".+")
+class JdbcProductRepositoryTest {
+
+    private JdbcProductRepository repo;
+
+    @BeforeEach
+    void setUp() {
+        DataSource ds = new DriverManagerDataSource(System.getenv("TEST_DATABASE_URL"),
+                Objects.requireNonNullElse(System.getenv("TEST_DATABASE_USER"), ""),
+                Objects.requireNonNullElse(System.getenv("TEST_DATABASE_PASSWORD"), ""));
+        JdbcClient jdbc = JdbcClient.create(ds);
+        Flyway.configure().dataSource(ds).load().migrate();
+        jdbc.sql("DELETE FROM products").update();
+        repo = new JdbcProductRepository(jdbc);
+    }
+
+    private static ProductInput sample() {
+        return new ProductInput("sample", "sample text", 9.5, new BigDecimal("9.5000"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), null);
+    }
+
+    @Test
+    void crud() {
+        Product created = repo.create(sample());
+        assertThat(created.id()).isPositive();
+        assertThat(created.name()).isEqualTo("sample");
+        assertThat(created.description()).isEqualTo("sample text");
+        assertThat(created.price()).isEqualTo(9.5);
+        assertThat(created.unitPrice()).isEqualTo(new BigDecimal("9.5000"));
+        assertThat(created.stock()).isEqualTo(1);
+        assertThat(created.weight()).isEqualTo(1L);
+        assertThat(created.active()).isEqualTo(true);
+        assertThat(created.releasedAt()).isEqualTo(Instant.parse("2026-01-02T15:04:05Z"));
+        assertThat(created.parentID()).isNull();
+        assertThat(repo.get(created.id())).isEqualTo(created);
+        assertThat(repo.list(new ProductFilter(0), 10, 0)).extracting(Product::id).contains(created.id());
+        Product child = repo.create(new ProductInput("sample", "sample text", 9.5, new BigDecimal("9.5000"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), created.id()));
+        assertThat(child.parentID()).isEqualTo(created.id());
+        assertThat(repo.list(new ProductFilter(created.id()), 10, 0))
+                .extracting(Product::id).containsExactly(child.id());
+        Product parent = repo.create(sample());
+        Product orphan = repo.create(new ProductInput("sample", "sample text", 9.5, new BigDecimal("9.5000"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), parent.id()));
+        repo.delete(parent.id()); // ON DELETE SET NULL
+        assertThat(repo.get(orphan.id()).parentID()).isNull();
+        repo.delete(child.id());
+        repo.delete(orphan.id());
+
+        Product updated = repo.update(created.id(), sample());
+        assertThat(updated.createdAt()).isEqualTo(created.createdAt());
+
+        repo.delete(created.id());
+        assertThatThrownBy(() -> repo.get(created.id())).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> repo.update(created.id(), sample())).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> repo.delete(created.id())).isInstanceOf(NotFoundException.class);
+    }
+}

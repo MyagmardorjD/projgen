@@ -1,0 +1,21 @@
+package com.techpartners.shop.domain;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import java.math.BigDecimal;
+import java.time.Instant;
+
+/** A Product stored in the products table. */
+public record Product(
+        long id,
+        @JsonProperty("name") String name,
+        @JsonProperty("description") String description,
+        @JsonProperty("price") double price,
+        @JsonProperty("unit_price") BigDecimal unitPrice,
+        @JsonProperty("stock") int stock,
+        @JsonProperty("weight") long weight,
+        @JsonProperty("active") boolean active,
+        @JsonProperty("released_at") Instant releasedAt,
+        @JsonProperty("parent_id") Long parentID,
+        @JsonProperty("created_at") Instant createdAt,
+        @JsonProperty("updated_at") Instant updatedAt) {
+}

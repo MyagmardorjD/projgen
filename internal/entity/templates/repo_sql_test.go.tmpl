@@ -85,7 +85,7 @@ func Test{{.E.Name}}Repository_CRUD(t *testing.T) {
 {{- end}}
 	in := {{$d}}.{{.E.Name}}Input{
 {{- range .Fields}}
-		{{.Go}}: {{if .Ref}}{{.SeedVar}}{{else}}{{.Sample}}{{end}},
+		{{.Go}}: {{if .Self}}nil{{else if .Optional}}&{{.SeedVar}}{{else if .Ref}}{{.SeedVar}}{{else}}{{.Sample}}{{end}},
 {{- end}}
 	}
 	same := func(t *testing.T, got {{$d}}.{{.E.Name}}) {
@@ -93,6 +93,8 @@ func Test{{.E.Name}}Repository_CRUD(t *testing.T) {
 {{- range .Fields}}
 {{- if eq .GoType "time.Time"}}
 		if !got.{{.Go}}.Equal(in.{{.Go}}) {
+{{- else if eq .GoType "*int64"}}
+		if (got.{{.Go}} == nil) != (in.{{.Go}} == nil) || got.{{.Go}} != nil && *got.{{.Go}} != *in.{{.Go}} {
 {{- else}}
 		if got.{{.Go}} != in.{{.Go}} {
 {{- end}}
@@ -127,6 +129,48 @@ func Test{{.E.Name}}Repository_CRUD(t *testing.T) {
 		t.Errorf("list offset 1 = %v, %v; want empty", list, err)
 	}
 {{- range .Refs}}
+{{- if .Self}}
+	{
+		// A child of created, then a parent whose delete leaves its child without one.
+		child := in
+		child.{{.Go}} = &created.ID
+		kid, err := r.Create(ctx, child)
+		if err != nil {
+			t.Fatalf("create with {{.JSON}}: %v", err)
+		}
+		if kid.{{.Go}} == nil || *kid.{{.Go}} != created.ID {
+			t.Errorf("{{.JSON}} = %v, want %d", kid.{{.Go}}, created.ID)
+		}
+		if list, err := r.List(ctx, {{$d}}.{{$.E.Name}}Filter{ {{- .Go}}: created.ID}, 10, 0); err != nil || len(list) != 1 || list[0].ID != kid.ID {
+			t.Errorf("list by {{.JSON}} = %v, %v; want the child", list, err)
+		}
+		bad := created.ID + 1000
+		child.{{.Go}} = &bad
+		if _, err := r.Create(ctx, child); !errors.Is(err, {{$d}}.ErrValidation) {
+			t.Errorf("create with unknown {{.JSON}}: err = %v, want ErrValidation", err)
+		}
+		parent, err := r.Create(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		child.{{.Go}} = &parent.ID
+		orphan, err := r.Create(ctx, child)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Delete(ctx, parent.ID); err != nil {
+			t.Fatalf("delete a {{$.E.Snake}} with children: %v", err)
+		}
+		if got, err := r.Get(ctx, orphan.ID); err != nil || got.{{.Go}} != nil {
+			t.Errorf("after deleting its {{.Name}}: {{.JSON}} = %v, %v; want null", got.{{.Go}}, err)
+		}
+		for _, id := range []int64{kid.ID, orphan.ID} {
+			if err := r.Delete(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+{{- else}}
 	if list, err := r.List(ctx, {{$d}}.{{$.E.Name}}Filter{ {{- .Go}}: {{.SeedVar}}}, 10, 0); err != nil || len(list) != 1 {
 		t.Errorf("list by {{.JSON}} = %v, %v; want the created record", list, err)
 	}
@@ -135,7 +179,12 @@ func Test{{.E.Name}}Repository_CRUD(t *testing.T) {
 	}
 	{
 		missing := in
+{{- if .Optional}}
+		bad := {{.SeedVar}} + 1000
+		missing.{{.Go}} = &bad
+{{- else}}
 		missing.{{.Go}} = {{.SeedVar}} + 1000
+{{- end}}
 		if _, err := r.Create(ctx, missing); !errors.Is(err, {{$d}}.ErrValidation) {
 			t.Errorf("create with unknown {{.JSON}}: err = %v, want ErrValidation", err)
 		}
@@ -144,6 +193,7 @@ func Test{{.E.Name}}Repository_CRUD(t *testing.T) {
 	if err := New{{.Target.Name}}Repository(db).Delete(ctx, {{.SeedVar}}); !errors.Is(err, {{$d}}.ErrConflict) {
 		t.Errorf("delete a {{.Target.Snake}} still referred to: err = %v, want ErrConflict", err)
 	}
+{{- end}}
 {{- end}}
 {{- end}}
 

@@ -1,0 +1,109 @@
+package delivery
+
+import (
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/MyagmardorjD/shop/internal/domain"
+	usecase "github.com/MyagmardorjD/shop/internal/usecase"
+)
+
+// registerProductRoutes adds the products CRUD routes under r.
+func registerProductRoutes(r *gin.RouterGroup, s *usecase.ProductService, log *slog.Logger) {
+	if s == nil {
+		return
+	}
+	h := productHandler{s: s, log: log}
+	r.POST("/products", h.create)
+	r.GET("/products", h.list)
+	r.GET("/products/:id", h.get)
+	r.PUT("/products/:id", h.update)
+	r.DELETE("/products/:id", h.delete)
+}
+
+type productHandler struct {
+	s   *usecase.ProductService
+	log *slog.Logger
+}
+
+func (h productHandler) create(c *gin.Context) {
+	var in domain.ProductInput
+	if err := decodeBody(c.Writer, c.Request, &in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON body"})
+		return
+	}
+	x, err := h.s.Create(c.Request.Context(), in)
+	if err != nil {
+		entityError(c, h.log, err)
+		return
+	}
+	c.JSON(http.StatusCreated, x)
+}
+
+func (h productHandler) list(c *gin.Context) {
+	limit, offset := pageParams(c.Query("limit"), c.Query("offset"))
+	var f domain.ProductFilter
+	if v := c.Query("parent_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid parent_id"})
+			return
+		}
+		f.ParentID = id
+	}
+	items, err := h.s.List(c.Request.Context(), f, limit, offset)
+	if err != nil {
+		entityError(c, h.log, err)
+		return
+	}
+	c.JSON(http.StatusOK, items)
+}
+
+func (h productHandler) get(c *gin.Context) {
+	id, ok := pathID(c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	x, err := h.s.Get(c.Request.Context(), id)
+	if err != nil {
+		entityError(c, h.log, err)
+		return
+	}
+	c.JSON(http.StatusOK, x)
+}
+
+func (h productHandler) update(c *gin.Context) {
+	id, ok := pathID(c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	var in domain.ProductInput
+	if err := decodeBody(c.Writer, c.Request, &in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON body"})
+		return
+	}
+	x, err := h.s.Update(c.Request.Context(), id, in)
+	if err != nil {
+		entityError(c, h.log, err)
+		return
+	}
+	c.JSON(http.StatusOK, x)
+}
+
+func (h productHandler) delete(c *gin.Context) {
+	id, ok := pathID(c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	if err := h.s.Delete(c.Request.Context(), id); err != nil {
+		entityError(c, h.log, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

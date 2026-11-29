@@ -83,10 +83,11 @@ func TestParse(t *testing.T) {
 }
 
 var testFields = []string{"name:string:required", "description:text", "price:float", "unit_price:decimal", "stock:int",
-	"weight:int64", "active:bool", "released_at:time"}
+	"weight:int64", "active:bool", "released_at:time", "parent:ref:Product:optional"}
 
-// itemFields belong to a second entity that refers to Product.
-var itemFields = []string{"quantity:int", "note:string", "product:ref"}
+// itemFields belong to a second entity that refers to Product, once
+// required and once optional.
+var itemFields = []string{"quantity:int", "note:string", "product:ref", "bundle:ref:Product:optional"}
 
 func combos() []options.Options {
 	var out []options.Options

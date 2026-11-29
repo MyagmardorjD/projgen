@@ -47,7 +47,7 @@ func (r *{{.E.Name}}Repository) List(_ context.Context, {{if .Refs}}f {{$d}}.{{.
 	out := []{{$d}}.{{.E.Name}}{}
 	for id := int64(1); id <= r.next && len(out) < offset+limit; id++ {
 		x, ok := r.items[id]
-		if !ok {{range .Refs}}|| f.{{.Go}} > 0 && x.{{.Go}} != f.{{.Go}} {{end}}{
+		if !ok {{range .Refs}}|| f.{{.Go}} > 0 && {{if .Optional}}(x.{{.Go}} == nil || *x.{{.Go}} != f.{{.Go}}){{else}}x.{{.Go}} != f.{{.Go}}{{end}} {{end}}{
 			continue
 		}
 		out = append(out, x)

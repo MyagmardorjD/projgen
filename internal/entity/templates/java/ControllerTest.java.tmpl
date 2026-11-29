@@ -16,7 +16,7 @@ import static org.mockito.Mockito.when;
 import {{.P.db.Name}}.InMemory{{.E.Name}}Repository;
 {{- if .Refs}}
 import {{.P.domain.Name}}.NotFoundException;
-{{- range .Refs}}
+{{- range .Lookups}}
 import {{$.P.domain.Name}}.{{.Target.Name}}Repository;
 {{- end}}
 {{- end}}
@@ -32,13 +32,13 @@ class {{.E.Name}}ControllerTest {
     private static final String BODY = """
             { {{- .SampleJSON -}} }""";
 
-{{- range .Refs}}
+{{- range .Lookups}}
 
     private final {{.Target.Name}}Repository {{.RefVar}}Repo = mock({{.Target.Name}}Repository.class);
 {{- end}}
 
     private final MockMvc mvc = MockMvcBuilders
-            .standaloneSetup(new {{.E.Name}}Controller(new {{.E.Name}}Service(new InMemory{{.E.Name}}Repository(){{range .Refs}}, {{.RefVar}}Repo{{end}})))
+            .standaloneSetup(new {{.E.Name}}Controller(new {{.E.Name}}Service(new InMemory{{.E.Name}}Repository(){{range .Lookups}}, {{.RefVar}}Repo{{end}})))
             .setControllerAdvice(new EntityExceptionHandler(), new ApiExceptionHandler())
             .build();
 
@@ -48,7 +48,7 @@ class {{.E.Name}}ControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(1))
 {{- range .Fields}}
-                .andExpect(jsonPath("$.{{.JSON}}").exists())
+                .andExpect(jsonPath("$.{{.JSON}}").{{if .Self}}hasJsonPath(){{else}}exists(){{end}})
 {{- end}}
                 .andExpect(jsonPath("$.created_at").exists());
         mvc.perform(get(PATH + "/1"))
@@ -88,6 +88,31 @@ class {{.E.Name}}ControllerTest {
     }
 {{- end}}
 {{- range $r := .Refs}}
+{{- if $r.Self}}
+
+    @Test
+    void {{$r.Java}}() throws Exception {
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.{{$r.JSON}}").isEmpty());
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON)
+                        .content("{ {{- range $i, $f := $.Fields}}{{if $i}},{{end}}\"{{$f.JSON}}\":{{if eq $f.Name $r.Name}}1{{else}}{{js $f.SampleJSON}}{{end}}{{end -}} }"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.{{$r.JSON}}").value(1));
+        mvc.perform(get(PATH).param("{{$r.JSON}}", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(2));
+        mvc.perform(put(PATH + "/1").contentType(MediaType.APPLICATION_JSON)
+                        .content("{ {{- range $i, $f := $.Fields}}{{if $i}},{{end}}\"{{$f.JSON}}\":{{if eq $f.Name $r.Name}}2{{else}}{{js $f.SampleJSON}}{{end}}{{end -}} }"))
+                .andExpect(status().is(422))
+                .andExpect(content().string(containsString("own ancestor")));
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON)
+                        .content("{ {{- range $i, $f := $.Fields}}{{if $i}},{{end}}\"{{$f.JSON}}\":{{if eq $f.Name $r.Name}}999{{else}}{{js $f.SampleJSON}}{{end}}{{end -}} }"))
+                .andExpect(status().is(422))
+                .andExpect(content().string(containsString("{{$r.Target.Snake}} 999 does not exist")));
+    }
+{{- else}}
 
     @Test
     void unknown{{$r.RefGo}}IsUnprocessable() throws Exception {
@@ -112,5 +137,6 @@ class {{.E.Name}}ControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(containsString("invalid {{$r.JSON}}")));
     }
+{{- end}}
 {{- end}}
 }

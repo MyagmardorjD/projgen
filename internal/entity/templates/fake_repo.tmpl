@@ -40,7 +40,7 @@ func (f *fake{{.E.Name}}Repo) List(_ context.Context, {{if .Refs}}filter {{$d}}.
 	out := []{{$d}}.{{.E.Name}}{}
 	for id := int64(1); id <= f.next; id++ {
 		x, ok := f.items[id]
-		if !ok {{range .Refs}}|| filter.{{.Go}} > 0 && x.{{.Go}} != filter.{{.Go}} {{end}}{
+		if !ok {{range .Refs}}|| filter.{{.Go}} > 0 && {{if .Optional}}(x.{{.Go}} == nil || *x.{{.Go}} != filter.{{.Go}}){{else}}x.{{.Go}} != filter.{{.Go}}{{end}} {{end}}{
 			continue
 		}
 		out = append(out, x)
@@ -80,7 +80,7 @@ func (f *fake{{.E.Name}}Repo) Delete(_ context.Context, id int64) error {
 	return nil
 }
 
-{{- range .Refs}}
+{{- range .Lookups}}
 
 // fake{{$.E.Name}}{{.RefGo}}Lookup stands in for the {{.Target.Name}} service: ids 1 and 2 exist.
 type fake{{$.E.Name}}{{.RefGo}}Lookup struct{}
@@ -93,4 +93,10 @@ func (fake{{$.E.Name}}{{.RefGo}}Lookup) Get(_ context.Context, id int64) ({{$d}}
 }
 {{- end}}
 
-{{- define "lookups"}}{{range .Refs}}, fake{{$.E.Name}}{{.RefGo}}Lookup{}{{end}}{{end}}
+{{- if .HasOptionalRef}}
+
+// ref{{.E.Name}}ID returns a pointer for an optional ref field.
+func ref{{.E.Name}}ID(id int64) *int64 { return &id }
+{{- end}}
+
+{{- define "lookups"}}{{range .Lookups}}, fake{{$.E.Name}}{{.RefGo}}Lookup{}{{end}}{{end}}

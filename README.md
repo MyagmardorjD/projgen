@@ -229,6 +229,8 @@ Spring component scan хийдэг тул юу ч гараар холбох ша
 projgen add entity Customer name:string:required
 projgen add entity Order total:decimal customer:ref          # Customer-ийг заана
 projgen add entity Post title:string author:ref:Person      # талбарын нэр entity-ийн нэрээс өөр бол
+projgen add entity Category name:string parent:ref:Category:optional   # өөрийгөө заана (мод бүтэц)
+projgen add entity Ticket title:string assignee:ref:Person:optional    # хоосон байж болно
 ```
 
 `customer:ref` нь `customer_id` багана, JSON талбар үүсгэнэ (заавал бөглөнө, `_id`-гүйгээр бичнэ). Заасан entity төсөлд аль хэдийн байх ёстой. Үүсэх зүйлс (Go, Java аль алинд):
@@ -243,7 +245,44 @@ projgen add entity Post title:string author:ref:Person      # талбарын �
 
 Go дээр `main.go`-д `deps.Orders = ...NewOrderService(..., deps.Customers)` гэж холбогдоно. Ref-ээс өмнө үүссэн төсөлд `errors.go`, `entity_helpers.go`, эцэг repository-г `409` буцаадаг болгож автоматаар засна. Засах боломжгүй бол гараар хийх алхмыг хэвлэнэ. Java дээр `EntityExceptionHandler`-т `DataIntegrityViolationException` → `409` нэмэгдэнэ.
 
-Хязгаарлалт: ref нь үргэлж заавал (nullable биш), entity өөрийгөө заах боломжгүй (жишээ нь `Category.parent`). DB-гүй (санах ойн) төсөлд эцэг бичлэгийг устгахад саадгүй.
+#### Заавал биш ref (`:optional`)
+
+Төгсгөлд нь `:optional` нэмбэл (`assignee:ref:Person:optional`) холбоо хоосон байж болно:
+
+| Юу | Хэрхэн |
+| --- | --- |
+| Багана, төрөл | `assignee_id BIGINT` (`NOT NULL`-гүй). Go-д `*int64`, Java-д `Long`. JSON-д илгээгээгүй эсвэл `null` бол холбоогүй |
+| Шалгалт | Утга өгсөн үед л эцэг бичлэг байгаа эсэхийг шалгана. `0` эсвэл сөрөг бол `422` |
+| Эцэг бичлэгийг устгах | `ON DELETE SET NULL`: устгахад саадгүй, хүүхдүүдийн `assignee_id` нь `null` болно (`409` гарахгүй) |
+
+Entity өөрийгөө зөвхөн `:optional`-аар заана (`parent:ref:Category:optional`), эс тэгвээс анхны бичлэгийг үүсгэх боломжгүй. Энэ үед service нь өөрийн repository-гоор шалгах тул `main.go`-д нэмэлт холбоос хэрэггүй. Засахдаа давталт үүсгэхийг хориглоно: бичлэгийг өөрийг нь эсвэл өөрийн удамшлын аль нэг хүүхдийг нь эцэг болговол `422 parent_id: a category cannot be its own ancestor`. `GET /api/v1/categories?parent_id=5` нь 5-ын шууд хүүхдүүдийг буцаана.
+
+Хязгаарлалт: DB-гүй (санах ойн) төсөлд эцэг бичлэгийг устгахад саадгүй, хүүхдүүд нь хуучин id-гаа хадгална. Эцэггүй (`null`) бичлэгүүдийг шүүх боломж одоогоор байхгүй.
+
+## Байгаа төсөлд нэмэлт нэмэх
+
+Төсөл үүсгэсний дараа нэмэлт хэрэгтэй болвол төслийн хавтсанд:
+
+```bash
+projgen add extra redis auth
+projgen add extra docker docker-compose github-actions --dir ../order-service
+```
+
+Go болон Java төсөлд ажиллана. projgen төслийг одоогийн нэмэлтүүдтэй, мөн шинэ нэмэлтүүдтэй хоёр удаа (ижил хувилбаруудаар) үүсгэж, хоорондын ялгааг (нэмэлтийн өөрчлөлтийг) дискэн дээрх файлууд руу `git merge-file`-ээр гурван талт merge хийнэ. Тиймээс нэмсэн entity, өөрийн засварууд хадгалагдана. `git` суусан байх ёстой.
+
+| Тохиолдол | Юу болох |
+| --- | --- |
+| Шинэ файл (`Dockerfile`, `internal/cache/cache.go` г.м.) | Үүснэ. Ижил нэртэй өөр файл байвал хөндөхгүй, зөрчил гэж мэдээлнэ |
+| Таны засаагүй хэсэг | Нэмэлтийн өөрчлөлт шууд орно |
+| `// projgen:` тэмдгийн өмнө entity болон нэмэлт хоёулаа мөр нэмсэн | Хоёуланг нь үлдээнэ (эхлээд нэмэлтийнх, дараа нь entity-гийнх) — шинээр үүсгэсэн төсөлтэй яг ижил |
+| Go файлд талбар нэмснээс gofmt-ийн зэрэгцүүлэлт өөрчлөгдсөн | Зөрчил биш: зэрэгцүүлэлтгүйгээр merge хийгээд gofmt-лоно |
+| `go.mod` | Дутуу `require`-ийг л нэмнэ, таны хувилбар, бусад мөрийг хөндөхгүй. Дараа нь `go mod tidy` |
+| Нэмэлтийн өөрчилдөг мөрийг та бас засан | Зөрчил: юу ч бичихгүй, файлуудыг жагсаана. `--force`-оор зөрчилтэй файлуудыг `<<<<<<< project` / `>>>>>>> projgen` тэмдэгтэй бичнэ |
+| Windows (CRLF) мөрийн төгсгөл | Хадгалагдана |
+
+Файл хэзээ ч устгахгүй. Эхлээд commit хийгээд, дараа нь `git diff`-ээр шалгахыг зөвлөе. `docker-compose` нь `docker`-ийг шаарддаг тул хамт нэмнэ (`projgen add extra docker docker-compose`). Java төсөлд `migrations` нэмэхэд өмнө үүссэн JDBC repository тестүүд хүснэгтээ migration script-ээс өөрсдөө үүсгэсээр байна (ажиллана). Өмнө нь migration-аа гараар ажиллуулж байсан бол асахад дахин ажиллуулахгүйн тулд хийгдсэн гэж тэмдэглэх эсвэл `MIGRATE_ON_START=false` тавина.
+
+`projgen add extra` нэмэлтийг шинээр үүсгэсэн төсөлд байх байдлаар нь яг адилхан нэмдэг эсэхийг тест шалгадаг: Go, Java-гийн 6 хослол, нэмэлт бүрээр, entity-тэй болон entity-гүйгээр.
 
 ## Технологийн хувилбарууд
 
@@ -270,6 +309,7 @@ projgen new --offline   # шалгахгүй, хадгалсан хувилба�
 1. `internal/options/options.go` дахь `Frameworks`-д нэмнэ.
 2. `internal/generator/templates/http/<нэр>.go.tmpl` бичнэ (`Deps`, `NewRouter`, `Serve`).
 3. Шаардлагатай бол `router_test.go.tmpl`-ийн `do` туслахыг өргөтгөнө.
+4. `internal/entity/golden_test.go`-ийн `goldenCases`-д шинэ framework-тэй хослол нэмээд snapshot-оо үүсгэнэ (доорхыг үз).
 
 ## Тест
 
@@ -278,6 +318,17 @@ go test ./...                          # хурдан тестүүд
 PROJGEN_E2E=1 go test ./internal/generator -run BuildAndTest -timeout 30m
 ```
 
+### Snapshot (golden) тест
+
+`go test ./...` нь 6 хослолын (4 framework, 3 бүтэц, 3 DB, Go болон Java, бүх нэмэлт) төслийг үүсгэж, `Product`, `order_item` entity нэмээд файл бүрийг `internal/entity/testdata/golden/`-д хадгалсантай харьцуулна. Template өөрчлөгдвөл аль файлын аль мөр өөрчлөгдсөнийг шууд харуулна. Санаатай өөрчлөлт бол snapshot-оо шинэчлээд diff-ийг шалгаж commit хийнэ:
+
+```bash
+go test ./internal/entity -run Golden -update
+git diff internal/entity/testdata
+```
+
+Snapshot-ууд технологийн хувилбараас хамаардаггүй (хувилбаруудыг `v0.0.0-golden` г.м. орлуулдаг), тиймээс `projgen update` эсвэл Dependabot тэдгээрийг өөрчлөхгүй. Migration-ий огноог дарааллын дугаараар (`00000000000001_init.up.sql`) солино. Файл бүр `.golden` төгсгөлтэй тул доторх `.gitignore`, `go.mod`, `pom.xml` зэрэгт git болон бусад хэрэгсэл хамаарахгүй.
+
 Сүүлийнх нь 36 хослол бүрийг үүсгээд `go mod tidy`, `go vet`, `go test` ажиллуулна (интернэт хэрэгтэй). `PROJGEN_E2E_LATEST=1` нэмбэл binary-д суулгасан биш, албан ёсны эх сурвалжийн хамгийн сүүлийн хувилбаруудаар шалгана.
 
 ### CI (GitHub Actions)
@@ -285,5 +336,5 @@ PROJGEN_E2E=1 go test ./internal/generator -run BuildAndTest -timeout 30m
 | Workflow | Хэзээ | Юу хийдэг |
 | --- | --- | --- |
 | `ci.yml` | push, PR бүрт | gofmt, go vet, go test (Ubuntu + Windows), race detector |
-| `e2e.yml` | Даваа гараг бүр 09:00 (Улаанбаатар), generator өөрчлөгдөхөд, гараар | 36 хослолыг entity-тэй болон entity-гүйгээр хамгийн сүүлийн хувилбараар шалгана. Үүссэн repository-г жинхэнэ PostgreSQL, MySQL дээр шалгана. 9 Java хослолыг entity-тэй болон entity-гүйгээр `mvnw verify`-ээр, Java-гийн JDBC repository-г жинхэнэ DB дээр шалгана. Эвдэрвэл issue нээнэ |
+| `e2e.yml` | Даваа гараг бүр 09:00 (Улаанбаатар), generator өөрчлөгдөхөд, гараар | 36 хослолыг entity-тэй болон entity-гүйгээр хамгийн сүүлийн хувилбараар шалгана. Entity-тэй 4 Go төсөлд `projgen add extra`-ээр бүх нэмэлтийг нэмээд build, тест хийнэ. Үүссэн repository-г жинхэнэ PostgreSQL, MySQL дээр шалгана. 9 Java хослолыг entity-тэй болон entity-гүйгээр `mvnw verify`-ээр, Java-гийн JDBC repository-г жинхэнэ DB дээр шалгана. Эвдэрвэл issue нээнэ |
 | Dependabot | 7 хоног бүр | projgen-ий Go dependency, Actions-ийн хувилбарыг шинэчлэх PR |

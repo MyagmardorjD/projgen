@@ -1,0 +1,89 @@
+package repository
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/MyagmardorjD/shop/internal/model"
+)
+
+// ProductRepository keeps Product records in memory. The project has
+// no database; data is lost on restart. Replace it with a real store later.
+type ProductRepository struct {
+	mu    sync.Mutex
+	items map[int64]model.Product
+	next  int64
+}
+
+func NewProductRepository() *ProductRepository {
+	return &ProductRepository{items: map[int64]model.Product{}}
+}
+
+func (r *ProductRepository) Create(_ context.Context, in model.ProductInput) (model.Product, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.next++
+	now := time.Now().UTC()
+	x := model.Product{ID: r.next, CreatedAt: now, UpdatedAt: now, Name: in.Name, Description: in.Description, Price: in.Price, UnitPrice: in.UnitPrice, Stock: in.Stock, Weight: in.Weight, Active: in.Active, ReleasedAt: in.ReleasedAt, ParentID: in.ParentID}
+	r.items[x.ID] = x
+	return x, nil
+}
+
+func (r *ProductRepository) Get(_ context.Context, id int64) (model.Product, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, ok := r.items[id]
+	if !ok {
+		return model.Product{}, model.ErrNotFound
+	}
+	return x, nil
+}
+
+func (r *ProductRepository) List(_ context.Context, f model.ProductFilter, limit, offset int) ([]model.Product, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []model.Product{}
+	for id := int64(1); id <= r.next && len(out) < offset+limit; id++ {
+		x, ok := r.items[id]
+		if !ok || f.ParentID > 0 && (x.ParentID == nil || *x.ParentID != f.ParentID) {
+			continue
+		}
+		out = append(out, x)
+	}
+	if offset >= len(out) {
+		return []model.Product{}, nil
+	}
+	return out[offset:], nil
+}
+
+func (r *ProductRepository) Update(_ context.Context, id int64, in model.ProductInput) (model.Product, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, ok := r.items[id]
+	if !ok {
+		return model.Product{}, model.ErrNotFound
+	}
+	x.Name = in.Name
+	x.Description = in.Description
+	x.Price = in.Price
+	x.UnitPrice = in.UnitPrice
+	x.Stock = in.Stock
+	x.Weight = in.Weight
+	x.Active = in.Active
+	x.ReleasedAt = in.ReleasedAt
+	x.ParentID = in.ParentID
+	x.UpdatedAt = time.Now().UTC()
+	r.items[id] = x
+	return x, nil
+}
+
+func (r *ProductRepository) Delete(_ context.Context, id int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.items[id]; !ok {
+		return model.ErrNotFound
+	}
+	delete(r.items, id)
+	return nil
+}

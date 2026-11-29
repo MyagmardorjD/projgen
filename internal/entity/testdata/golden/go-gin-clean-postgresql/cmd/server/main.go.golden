@@ -1,0 +1,100 @@
+// Command server starts the shop HTTP API.
+package main
+
+import (
+	"context"
+	"github.com/MyagmardorjD/shop/config"
+	delivery "github.com/MyagmardorjD/shop/internal/delivery/http"
+	"github.com/MyagmardorjD/shop/internal/repository/cache"
+	postgres "github.com/MyagmardorjD/shop/internal/repository/postgres"
+	usecase "github.com/MyagmardorjD/shop/internal/usecase"
+	"github.com/MyagmardorjD/shop/pkg/auth"
+	"github.com/MyagmardorjD/shop/pkg/logger"
+	"github.com/MyagmardorjD/shop/pkg/telemetry"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+func main() {
+	if err := run(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		logger.System(logger.New("shop", "unknown", "INFO")).Error("config load failed", "error", err)
+		return err
+	}
+	log := logger.New(cfg.ServiceName, cfg.Env, cfg.LogLevel)
+	sys := logger.System(log)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	shutdownTracing, err := telemetry.SetupTracing(ctx, cfg.ServiceName, cfg.Env, sys)
+	if err != nil {
+		sys.Error("tracing setup failed", "error", err)
+		return err
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(flushCtx); err != nil {
+			sys.Warn("tracing flush failed", "error", err)
+		}
+	}()
+
+	deps := delivery.Deps{
+		Greeter: usecase.NewGreeter(),
+		Logger:  log,
+	}
+	deps.Telemetry = telemetry.New(cfg.ServiceName)
+
+	verifier, err := auth.NewVerifier(cfg.JWTSecret, cfg.JWTIssuer, cfg.JWTAudience)
+	if err != nil {
+		sys.Error("auth setup failed", "error", err)
+		return err
+	}
+	deps.Auth = verifier
+
+	if cfg.MigrateOnStart {
+		if err := postgres.Migrate(cfg.DatabaseURL); err != nil {
+			sys.Error("database migration failed", "error", err)
+			return err
+		}
+		sys.Info("database migrated")
+	}
+
+	conn, err := postgres.Open(cfg.DatabaseURL)
+	if err != nil {
+		sys.Error("database open failed", "error", err)
+		return err
+	}
+	defer conn.Close()
+	deps.Health = conn
+
+	redisCache, err := cache.Open(cfg.RedisURL, cfg.ServiceName)
+	if err != nil {
+		sys.Error("cache open failed", "error", err)
+		return err
+	}
+	defer redisCache.Close()
+	deps.Health = delivery.HealthChecks{conn, redisCache}
+	// Pass redisCache to the services that need it.
+
+	deps.Products = usecase.NewProductService(postgres.NewProductRepository(conn))
+	deps.OrderItems = usecase.NewOrderItemService(postgres.NewOrderItemRepository(conn), deps.Products, deps.Products)
+	// projgen:wire (projgen add entity inserts wiring here)
+
+	sys.Info("server starting", "port", cfg.Port)
+	if err := delivery.Serve(ctx, ":"+cfg.Port, deps); err != nil {
+		sys.Error("server stopped with error", "error", err)
+		return err
+	}
+	sys.Info("server stopped")
+	return nil
+}

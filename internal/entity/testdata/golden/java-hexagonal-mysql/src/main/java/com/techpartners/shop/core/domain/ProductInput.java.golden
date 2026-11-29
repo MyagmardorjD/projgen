@@ -1,0 +1,72 @@
+package com.techpartners.shop.core.domain;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+/** The fields a client sets when creating or updating a Product. */
+public record ProductInput(
+        @JsonProperty("name") String name,
+        @JsonProperty("description") String description,
+        @JsonProperty("price") Double price,
+        @JsonProperty("unit_price") BigDecimal unitPrice,
+        @JsonProperty("stock") Integer stock,
+        @JsonProperty("weight") Long weight,
+        @JsonProperty("active") Boolean active,
+        @JsonProperty("released_at") Instant releasedAt,
+        @JsonProperty("parent_id") Long parentID) {
+
+    /** Fields the client left out get their zero value; times must be sent. */
+    public ProductInput {
+        if (name == null) {
+            name = "";
+        }
+        if (description == null) {
+            description = "";
+        }
+        if (price == null) {
+            price = 0.0;
+        }
+        if (unitPrice == null) {
+            unitPrice = BigDecimal.ZERO.setScale(4);
+        }
+        // Stored as NUMERIC(19,4): 9.5 becomes 9.5000. Values that do not fit
+        // are left for problems() to report; rescaling 1e999999999 would never end.
+        unitPrice = unitPrice.stripTrailingZeros();
+        if (unitPrice.scale() < 4 && unitPrice.precision() - unitPrice.scale() <= 15) {
+            unitPrice = unitPrice.setScale(4);
+        }
+        if (stock == null) {
+            stock = 0;
+        }
+        if (weight == null) {
+            weight = 0L;
+        }
+        if (active == null) {
+            active = false;
+        }
+    }
+
+    /** Returns every broken rule; empty when the input is valid. */
+    public List<String> problems() {
+        List<String> problems = new ArrayList<>();
+        if (name.isBlank()) {
+            problems.add("name is required");
+        }
+        if (name.codePointCount(0, name.length()) > 255) {
+            problems.add("name must be at most 255 characters");
+        }
+        if (unitPrice.scale() > 4 || unitPrice.precision() - unitPrice.scale() > 15) {
+            problems.add("unit_price must be a number with at most 15 digits before the point and 4 after it");
+        }
+        if (releasedAt == null) {
+            problems.add("released_at is required");
+        }
+        if (parentID != null && parentID <= 0) {
+            problems.add("parent_id must be a positive id or null");
+        }
+        return problems;
+    }
+}

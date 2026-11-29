@@ -1,0 +1,47 @@
+stages:
+  - test
+  - analyze
+  - build
+
+variables:
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+
+cache:
+  paths:
+    - .m2/repository
+
+test:
+  stage: test
+  image: eclipse-temurin:0-golden-jdk
+  script:
+    - chmod +x mvnw
+    - ./mvnw -B verify
+
+# Needs the CI/CD variables SONAR_HOST_URL and SONAR_TOKEN (masked); skipped until SONAR_TOKEN is set.
+sonarqube:
+  stage: analyze
+  image: eclipse-temurin:0-golden-jdk
+  variables:
+    GIT_DEPTH: "0" # full history for SonarQube blame and new-code detection
+    SONAR_USER_HOME: "$CI_PROJECT_DIR/.sonar"
+  cache:
+    - paths:
+        - .m2/repository
+    - key: sonar
+      paths:
+        - .sonar/cache
+  script:
+    - chmod +x mvnw
+    - ./mvnw -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+  rules:
+    - if: $SONAR_TOKEN
+
+build:
+  stage: build
+  image: eclipse-temurin:0-golden-jdk
+  script:
+    - chmod +x mvnw
+    - ./mvnw -B package -DskipTests
+  artifacts:
+    paths:
+      - target/*.jar

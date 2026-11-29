@@ -1,0 +1,84 @@
+package repository
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/MyagmardorjD/shop/internal/model"
+)
+
+// OrderItemRepository keeps OrderItem records in memory. The project has
+// no database; data is lost on restart. Replace it with a real store later.
+type OrderItemRepository struct {
+	mu    sync.Mutex
+	items map[int64]model.OrderItem
+	next  int64
+}
+
+func NewOrderItemRepository() *OrderItemRepository {
+	return &OrderItemRepository{items: map[int64]model.OrderItem{}}
+}
+
+func (r *OrderItemRepository) Create(_ context.Context, in model.OrderItemInput) (model.OrderItem, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.next++
+	now := time.Now().UTC()
+	x := model.OrderItem{ID: r.next, CreatedAt: now, UpdatedAt: now, Quantity: in.Quantity, Note: in.Note, ProductID: in.ProductID, BundleID: in.BundleID}
+	r.items[x.ID] = x
+	return x, nil
+}
+
+func (r *OrderItemRepository) Get(_ context.Context, id int64) (model.OrderItem, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, ok := r.items[id]
+	if !ok {
+		return model.OrderItem{}, model.ErrNotFound
+	}
+	return x, nil
+}
+
+func (r *OrderItemRepository) List(_ context.Context, f model.OrderItemFilter, limit, offset int) ([]model.OrderItem, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []model.OrderItem{}
+	for id := int64(1); id <= r.next && len(out) < offset+limit; id++ {
+		x, ok := r.items[id]
+		if !ok || f.ProductID > 0 && x.ProductID != f.ProductID || f.BundleID > 0 && (x.BundleID == nil || *x.BundleID != f.BundleID) {
+			continue
+		}
+		out = append(out, x)
+	}
+	if offset >= len(out) {
+		return []model.OrderItem{}, nil
+	}
+	return out[offset:], nil
+}
+
+func (r *OrderItemRepository) Update(_ context.Context, id int64, in model.OrderItemInput) (model.OrderItem, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, ok := r.items[id]
+	if !ok {
+		return model.OrderItem{}, model.ErrNotFound
+	}
+	x.Quantity = in.Quantity
+	x.Note = in.Note
+	x.ProductID = in.ProductID
+	x.BundleID = in.BundleID
+	x.UpdatedAt = time.Now().UTC()
+	r.items[id] = x
+	return x, nil
+}
+
+func (r *OrderItemRepository) Delete(_ context.Context, id int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.items[id]; !ok {
+		return model.ErrNotFound
+	}
+	delete(r.items, id)
+	return nil
+}

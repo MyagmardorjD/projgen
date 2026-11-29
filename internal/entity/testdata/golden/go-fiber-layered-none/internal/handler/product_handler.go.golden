@@ -1,0 +1,99 @@
+package handler
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/gofiber/fiber/v2"
+
+	"github.com/MyagmardorjD/shop/internal/model"
+	service "github.com/MyagmardorjD/shop/internal/service"
+)
+
+// registerProductRoutes adds the products CRUD routes under r.
+func registerProductRoutes(r fiber.Router, s *service.ProductService, log *slog.Logger) {
+	if s == nil {
+		return
+	}
+	h := productHandler{s: s, log: log}
+	r.Post("/products", h.create)
+	r.Get("/products", h.list)
+	r.Get("/products/:id", h.get)
+	r.Put("/products/:id", h.update)
+	r.Delete("/products/:id", h.delete)
+}
+
+type productHandler struct {
+	s   *service.ProductService
+	log *slog.Logger
+}
+
+func (h productHandler) create(c *fiber.Ctx) error {
+	var in model.ProductInput
+	if err := json.Unmarshal(c.Body(), &in); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid JSON body"})
+	}
+	x, err := h.s.Create(c.UserContext(), in)
+	if err != nil {
+		return entityError(c, h.log, err)
+	}
+	return c.Status(http.StatusCreated).JSON(x)
+}
+
+func (h productHandler) list(c *fiber.Ctx) error {
+	limit, offset := pageParams(c.Query("limit"), c.Query("offset"))
+	var f model.ProductFilter
+	if v := c.Query("parent_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid parent_id"})
+		}
+		f.ParentID = id
+	}
+	items, err := h.s.List(c.UserContext(), f, limit, offset)
+	if err != nil {
+		return entityError(c, h.log, err)
+	}
+	return c.JSON(items)
+}
+
+func (h productHandler) get(c *fiber.Ctx) error {
+	id, ok := pathID(c.Params("id"))
+	if !ok {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+	}
+	x, err := h.s.Get(c.UserContext(), id)
+	if err != nil {
+		return entityError(c, h.log, err)
+	}
+	return c.JSON(x)
+}
+
+func (h productHandler) update(c *fiber.Ctx) error {
+	id, ok := pathID(c.Params("id"))
+	if !ok {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+	}
+	var in model.ProductInput
+	if err := json.Unmarshal(c.Body(), &in); err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid JSON body"})
+	}
+	x, err := h.s.Update(c.UserContext(), id, in)
+	if err != nil {
+		return entityError(c, h.log, err)
+	}
+	return c.JSON(x)
+}
+
+func (h productHandler) delete(c *fiber.Ctx) error {
+	id, ok := pathID(c.Params("id"))
+	if !ok {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+	}
+	if err := h.s.Delete(c.UserContext(), id); err != nil {
+		return entityError(c, h.log, err)
+	}
+	return c.SendStatus(http.StatusNoContent)
+}

@@ -1,0 +1,111 @@
+package com.techpartners.shop.core.service;
+
+import com.techpartners.shop.core.domain.NotFoundException;
+import com.techpartners.shop.core.domain.ValidationException;
+import com.techpartners.shop.core.domain.Product;
+import com.techpartners.shop.core.domain.ProductFilter;
+import com.techpartners.shop.core.domain.ProductInput;
+import com.techpartners.shop.core.domain.ProductRepository;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.stereotype.Service;
+
+/** Business rules for products. */
+@Service
+public class ProductService {
+
+    static final int DEFAULT_PAGE_SIZE = 20;
+    static final int MAX_PAGE_SIZE = 100;
+    /** Bounds the walk up the parent chain on update. */
+    static final int MAX_PARENT_DEPTH = 1000;
+
+    private final ProductRepository repo;
+
+    public ProductService(ProductRepository repo) {
+        this.repo = repo;
+    }
+
+    /** Validates in and stores a new record. */
+    public Product create(ProductInput in) {
+        validate(in);
+        checkRefs(0, in);
+        return repo.create(in);
+    }
+
+    /** Returns one record or throws {@link NotFoundException}. */
+    public Product get(long id) {
+        if (id <= 0) {
+            throw new NotFoundException();
+        }
+        return repo.get(id);
+    }
+
+    /** Returns one page ordered by id. limit defaults to 20 and is capped at 100. */
+    public List<Product> list(ProductFilter filter, int limit, int offset) {
+        if (limit <= 0) {
+            limit = DEFAULT_PAGE_SIZE;
+        }
+        limit = Math.min(limit, MAX_PAGE_SIZE);
+        return repo.list(filter, limit, Math.max(offset, 0));
+    }
+
+    /** Validates in and replaces the record's fields. */
+    public Product update(long id, ProductInput in) {
+        validate(in);
+        if (id <= 0) {
+            throw new NotFoundException();
+        }
+        checkRefs(id, in);
+        return repo.update(id, in);
+    }
+
+    /** Removes the record or throws {@link NotFoundException}. */
+    public void delete(long id) {
+        if (id <= 0) {
+            throw new NotFoundException();
+        }
+        repo.delete(id);
+    }
+
+    private static void validate(ProductInput in) {
+        List<String> problems = in.problems();
+        if (!problems.isEmpty()) {
+            throw new ValidationException(problems);
+        }
+    }
+
+    /**
+     * Reports every referred record that does not exist as a validation
+     * problem. id is the record being updated, 0 on create.
+     */
+    private void checkRefs(long id, ProductInput in) {
+        List<String> problems = new ArrayList<>();
+        if (in.parentID() != null) {
+            try {
+                repo.get(in.parentID());
+            } catch (NotFoundException e) {
+                problems.add("parent_id: product " + in.parentID() + " does not exist");
+            }
+        }
+        // Walk up from the new parent_id: meeting id again would make a loop.
+        Long next = in.parentID();
+        for (int depth = 0; id > 0 && next != null; depth++) {
+            if (next == id) {
+                problems.add("parent_id: a product cannot be its own ancestor");
+                break;
+            }
+            if (depth == MAX_PARENT_DEPTH) {
+                problems.add("parent_id: more than " + MAX_PARENT_DEPTH + " levels of parent");
+                break;
+            }
+            try {
+                next = repo.get(next).parentID();
+            } catch (NotFoundException e) {
+                break; // a missing parent_id is reported above
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new ValidationException(problems);
+        }
+    }
+}

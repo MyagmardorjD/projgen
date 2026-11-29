@@ -1,0 +1,134 @@
+package delivery
+
+import (
+	"context"
+	"errors"
+	usecase "github.com/MyagmardorjD/shop/internal/usecase"
+	"github.com/MyagmardorjD/shop/pkg/auth"
+	"github.com/MyagmardorjD/shop/pkg/telemetry"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fakeHealth struct{ err error }
+
+func (f fakeHealth) PingContext(context.Context) error { return f.err }
+
+func testDeps(h HealthChecker) Deps {
+	return Deps{
+		Greeter: usecase.NewGreeter(),
+		Health:  h,
+		Logger:  slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+}
+
+// do sends one request through the router and returns the response.
+func do(t *testing.T, d Deps, req *http.Request) (int, string, http.Header) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	NewRouter(d).ServeHTTP(rec, req)
+	return rec.Code, rec.Body.String(), rec.Header()
+}
+
+func TestRoutes(t *testing.T) {
+	tests := []struct {
+		name       string
+		health     HealthChecker
+		path       string
+		wantStatus int
+		wantBody   string
+	}{
+		{"health without database", nil, "/health", http.StatusOK, `"status":"ok"`},
+		{"health database up", fakeHealth{}, "/health", http.StatusOK, `"status":"ok"`},
+		{"health database down", fakeHealth{errors.New("down")}, "/health", http.StatusServiceUnavailable, `"status":"unavailable"`},
+		{"hello default", nil, "/api/v1/hello", http.StatusOK, `"message":"Hello, World!"`},
+		{"hello name", nil, "/api/v1/hello?name=Bat", http.StatusOK, `"message":"Hello, Bat!"`},
+		{"hello name too long", nil, "/api/v1/hello?name=" + strings.Repeat("a", 101), http.StatusBadRequest, `"error"`},
+		{"unknown route", nil, "/nope", http.StatusNotFound, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			status, body, _ := do(t, testDeps(tt.health), httptest.NewRequest(http.MethodGet, tt.path, nil))
+			if status != tt.wantStatus {
+				t.Errorf("status = %d, want %d (body %s)", status, tt.wantStatus, body)
+			}
+			if !strings.Contains(body, tt.wantBody) {
+				t.Errorf("body = %s, want to contain %s", body, tt.wantBody)
+			}
+		})
+	}
+}
+
+func TestRequestID(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req.Header.Set("X-Request-ID", "abc-123")
+	if _, _, h := do(t, testDeps(nil), req); h.Get("X-Request-ID") != "abc-123" {
+		t.Errorf("X-Request-ID = %q, want the incoming id", h.Get("X-Request-ID"))
+	}
+
+	_, _, h := do(t, testDeps(nil), httptest.NewRequest(http.MethodGet, "/health", nil))
+	if len(h.Get("X-Request-ID")) != 32 {
+		t.Errorf("X-Request-ID = %q, want a generated 32-char id", h.Get("X-Request-ID"))
+	}
+}
+
+func TestAuth(t *testing.T) {
+	const secret = "test-secret-0123456789-0123456789" // throwaway, tests only
+	v, err := auth.NewVerifier(secret, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := testDeps(nil)
+	d.Auth = v
+	tok, err := auth.Sign(secret, "alice", "", "", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name       string
+		path       string
+		header     string
+		wantStatus int
+		wantBody   string
+	}{
+		{"health is public", "/health", "", http.StatusOK, `"status":"ok"`},
+		{"no token", "/api/v1/hello", "", http.StatusUnauthorized, `"error":"unauthorized"`},
+		{"bad token", "/api/v1/hello", "Bearer nope", http.StatusUnauthorized, `"error":"unauthorized"`},
+		{"valid token", "/api/v1/hello", "Bearer " + tok, http.StatusOK, "Hello, World!"},
+		{"me", "/api/v1/me", "Bearer " + tok, http.StatusOK, `"subject":"alice"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			if tt.header != "" {
+				req.Header.Set("Authorization", tt.header)
+			}
+			status, body, h := do(t, d, req)
+			if status != tt.wantStatus || !strings.Contains(body, tt.wantBody) {
+				t.Errorf("status = %d, body = %s; want %d containing %s", status, body, tt.wantStatus, tt.wantBody)
+			}
+			if status == http.StatusUnauthorized && h.Get("WWW-Authenticate") != "Bearer" {
+				t.Errorf("WWW-Authenticate = %q, want Bearer", h.Get("WWW-Authenticate"))
+			}
+		})
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	d := testDeps(nil)
+	d.Telemetry = telemetry.New("test")
+	do(t, d, httptest.NewRequest(http.MethodGet, "/api/v1/hello", nil))
+	status, body, _ := do(t, d, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if status != http.StatusOK {
+		t.Fatalf("GET /metrics = %d", status)
+	}
+	want := `http_request_duration_seconds_count{method="GET",route="/api/v1/hello",status="200"} 1`
+	if !strings.Contains(body, want) {
+		t.Errorf("metrics missing %s:\n%s", want, body)
+	}
+}

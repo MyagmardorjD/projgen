@@ -1,0 +1,27 @@
+// Package service contains the business logic of shop.
+package service
+
+import (
+	"context"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/MyagmardorjD/shop/internal/model"
+)
+
+// Greeter is the example service. Replace it with your own use cases.
+type Greeter struct{}
+
+func NewGreeter() *Greeter { return &Greeter{} }
+
+// Greet builds a greeting for name, defaulting to "World".
+func (g *Greeter) Greet(_ context.Context, name string) (model.Greeting, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "World"
+	}
+	if utf8.RuneCountInString(name) > model.MaxNameLength {
+		return model.Greeting{}, model.ErrNameTooLong
+	}
+	return model.Greeting{Message: "Hello, " + name + "!"}, nil
+}

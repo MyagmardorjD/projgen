@@ -1,0 +1,115 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/MyagmardorjD/shop/internal/domain"
+)
+
+const (
+	defaultProductPageSize = 20
+	maxProductPageSize     = 100
+	// maxProductParentDepth bounds the walk up the parent chain on update.
+	maxProductParentDepth = 1000
+)
+
+// ProductService holds the business rules for products.
+type ProductService struct {
+	repo domain.ProductRepository
+}
+
+func NewProductService(repo domain.ProductRepository) *ProductService {
+	return &ProductService{repo: repo}
+}
+
+// Create validates in and stores a new record.
+func (s *ProductService) Create(ctx context.Context, in domain.ProductInput) (domain.Product, error) {
+	if err := in.Validate(); err != nil {
+		return domain.Product{}, fmt.Errorf("%w: %w", domain.ErrValidation, err)
+	}
+	in = in.Normalize()
+	if err := s.checkRefs(ctx, 0, in); err != nil {
+		return domain.Product{}, err
+	}
+	return s.repo.Create(ctx, in)
+}
+
+// Get returns one record or domain.ErrNotFound.
+func (s *ProductService) Get(ctx context.Context, id int64) (domain.Product, error) {
+	if id <= 0 {
+		return domain.Product{}, domain.ErrNotFound
+	}
+	return s.repo.Get(ctx, id)
+}
+
+// List returns one page ordered by id. limit defaults to 20 and is capped at 100.
+func (s *ProductService) List(ctx context.Context, f domain.ProductFilter, limit, offset int) ([]domain.Product, error) {
+	if limit <= 0 {
+		limit = defaultProductPageSize
+	}
+	if limit > maxProductPageSize {
+		limit = maxProductPageSize
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return s.repo.List(ctx, f, limit, offset)
+}
+
+// Update validates in and replaces the record's fields.
+func (s *ProductService) Update(ctx context.Context, id int64, in domain.ProductInput) (domain.Product, error) {
+	if err := in.Validate(); err != nil {
+		return domain.Product{}, fmt.Errorf("%w: %w", domain.ErrValidation, err)
+	}
+	in = in.Normalize()
+	if id <= 0 {
+		return domain.Product{}, domain.ErrNotFound
+	}
+	if err := s.checkRefs(ctx, id, in); err != nil {
+		return domain.Product{}, err
+	}
+	return s.repo.Update(ctx, id, in)
+}
+
+// Delete removes the record or returns domain.ErrNotFound.
+func (s *ProductService) Delete(ctx context.Context, id int64) error {
+	if id <= 0 {
+		return domain.ErrNotFound
+	}
+	return s.repo.Delete(ctx, id)
+}
+
+// checkRefs reports every referred record that does not exist as a
+// validation error. id is the record being updated, 0 on create.
+func (s *ProductService) checkRefs(ctx context.Context, id int64, in domain.ProductInput) error {
+	var errs []error
+	if in.ParentID != nil {
+		if _, err := s.repo.Get(ctx, *in.ParentID); errors.Is(err, domain.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("parent_id: product %d does not exist", *in.ParentID))
+		} else if err != nil {
+			return err
+		}
+	}
+	// Walk up from the new parent_id: meeting id again would make a loop.
+	for next, depth := in.ParentID, 0; id > 0 && next != nil; depth++ {
+		if *next == id {
+			errs = append(errs, errors.New("parent_id: a product cannot be its own ancestor"))
+			break
+		}
+		if depth == maxProductParentDepth {
+			errs = append(errs, fmt.Errorf("parent_id: more than %d levels of parent", maxProductParentDepth))
+			break
+		}
+		up, err := s.repo.Get(ctx, *next)
+		if err != nil {
+			break // a missing parent_id is reported above
+		}
+		next = up.ParentID
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%w: %w", domain.ErrValidation, errors.Join(errs...))
+	}
+	return nil
+}

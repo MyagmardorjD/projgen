@@ -21,6 +21,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 
 	"github.com/MyagmardorjD/projgen/internal/create"
 	"github.com/MyagmardorjD/projgen/internal/entity"
+	"github.com/MyagmardorjD/projgen/internal/extra"
 	"github.com/MyagmardorjD/projgen/internal/generator"
 	"github.com/MyagmardorjD/projgen/internal/options"
 	"github.com/MyagmardorjD/projgen/internal/preset"
@@ -108,7 +110,11 @@ Usage:
   projgen add entity NAME FIELD...
                         add a CRUD resource to the project in the current folder
                         FIELD is name:type or name:type:required;
-                        customer:ref (or owner:ref:User) refers to an existing entity
+                        customer:ref (or owner:ref:User) refers to an existing entity;
+                        add :optional to allow null, e.g. parent:ref:Category:optional
+  projgen add extra NAME...
+                        add extras (redis, auth, docker, ...) to the project in the current
+                        folder; your edits and entities are kept (three-way merge with git)
   projgen preset list   show presets (built-in, team folders in PROJGEN_PRESETS, your own)
   projgen preset save NAME [--from project.yaml] [--description TEXT] [--force]
                         save a project's choices as your preset
@@ -134,6 +140,11 @@ Flags for new:
 Flags for add entity:
   --dir DIR       project folder (default: current folder)
   --force         overwrite files the entity already has
+
+Flags for add extra:
+  --dir DIR       project folder (default: current folder)
+  --force         write files that conflict with your edits, with conflict markers
+  --offline       do not check official sources for newer versions
 
 Flags for serve:
   --port N        port on 127.0.0.1 (default 8090)
@@ -308,8 +319,12 @@ func cmdPreset(args []string, out io.Writer) error {
 }
 
 func cmdAdd(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "extra" {
+		return cmdAddExtra(args[1:], out)
+	}
 	if len(args) == 0 || args[0] != "entity" {
-		return errors.New(`usage: projgen add entity NAME FIELD... (e.g. projgen add entity Product name:string:required price:decimal)`)
+		return errors.New(`usage: projgen add entity NAME FIELD... (e.g. projgen add entity Product name:string:required price:decimal)
+       projgen add extra NAME... (e.g. projgen add extra redis auth)`)
 	}
 	dir, force := ".", false
 	var rest []string
@@ -377,6 +392,70 @@ func cmdAdd(args []string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "  go test ./...")
 	return nil
+}
+
+func cmdAddExtra(args []string, out io.Writer) error {
+	dir, force, offline := ".", false, false
+	var names []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--force":
+			force = true
+		case a == "--offline":
+			offline = true
+		case a == "--dir" && i+1 < len(args):
+			dir = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--dir="):
+			dir = strings.TrimPrefix(a, "--dir=")
+		case strings.HasPrefix(a, "-"):
+			return fmt.Errorf("unknown flag %s", a)
+		default:
+			names = append(names, a)
+		}
+	}
+	if len(names) == 0 {
+		return errors.New("usage: projgen add extra NAME... (projgen list shows the extras)")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	res, err := extra.Add(abs, names, currentVersions(out, offline), force)
+	if err != nil && !(errors.Is(err, extra.ErrConflict) && force) {
+		if len(res.Conflicts) > 0 {
+			fmt.Fprintln(out, "Nothing was changed. These files were edited where the extra changes them:")
+			for _, c := range res.Conflicts {
+				fmt.Fprintln(out, "  "+c)
+			}
+		}
+		return err
+	}
+
+	fmt.Fprintf(out, "Added %s to %s\n", strings.Join(names, ", "), abs)
+	for _, f := range res.Created {
+		fmt.Fprintln(out, "  created  "+f)
+	}
+	for _, f := range res.Modified {
+		if slices.Contains(res.Conflicts, f) {
+			fmt.Fprintln(out, "  CONFLICT "+f+" (resolve the <<<<<<< project ... >>>>>>> projgen blocks)")
+			continue
+		}
+		fmt.Fprintln(out, "  updated  "+f)
+	}
+	fmt.Fprintln(out, "  updated  project.yaml")
+	for _, n := range res.Notes {
+		fmt.Fprintln(out, "note: "+n)
+	}
+	fmt.Fprintln(out, "\nNext steps:")
+	if res.Java {
+		fmt.Fprintln(out, "  ./mvnw verify            (Windows: mvnw.cmd verify)")
+	} else {
+		fmt.Fprintln(out, "  go mod tidy")
+		fmt.Fprintln(out, "  go test ./...")
+	}
+	fmt.Fprintln(out, "  review the changes: git diff")
+	return err
 }
 
 func cmdServe(args []string, out io.Writer) error {

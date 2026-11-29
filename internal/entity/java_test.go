@@ -29,6 +29,10 @@ func javaCombos() []options.Options {
 	// A database without the migrations extra: the repository test applies the script itself.
 	out = append(out, options.Options{Name: "shop", Module: "com.techpartners.shop", Language: "java",
 		Framework: "spring-boot", Architecture: "layered", Database: "mysql"})
+	// A database with the extras that add required settings (JWT_SECRET, REDIS_URL).
+	out = append(out, options.Options{Name: "shop", Module: "com.techpartners.shop", Language: "java",
+		Framework: "spring-boot", Architecture: "hexagonal", Database: "postgresql",
+		Extras: []string{"migrations", "auth", "redis"}})
 	return out
 }
 
@@ -36,6 +40,11 @@ func javaName(o options.Options) string {
 	n := o.Architecture + "-" + o.Database
 	if !o.HasExtra("migrations") && o.Database != "none" {
 		n += "-nomigrations"
+	}
+	for _, e := range []string{"auth", "redis"} {
+		if o.HasExtra(e) {
+			n += "-" + e
+		}
 	}
 	return n
 }
@@ -48,9 +57,9 @@ func TestAddJava_AllCombinations(t *testing.T) {
 			if !res.Java || len(res.Manual) != 0 || len(res.Modified) != 0 {
 				t.Errorf("java = %v, manual = %v, modified = %v; Spring needs no wiring", res.Java, res.Manual, res.Modified)
 			}
-			wantFiles := 11
+			wantFiles := 12 // Product refers to itself, so it has a ProductFilter
 			if o.Database != "none" {
-				wantFiles = 14
+				wantFiles = 15
 			}
 			if len(res.Created) != wantFiles {
 				t.Errorf("created %d files, want %d: %v", len(res.Created), wantFiles, res.Created)

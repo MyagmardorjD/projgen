@@ -1,0 +1,99 @@
+package com.techpartners.shop.adapters.persistence;
+
+import com.techpartners.shop.core.domain.NotFoundException;
+import com.techpartners.shop.core.domain.OrderItem;
+import com.techpartners.shop.core.domain.OrderItemFilter;
+import com.techpartners.shop.core.domain.OrderItemInput;
+import com.techpartners.shop.core.domain.OrderItemRepository;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.stereotype.Repository;
+
+/** Stores order_items in MySQL. The table comes from db/migration. */
+@Repository
+public class JdbcOrderItemRepository implements OrderItemRepository {
+
+    private static final String COLUMNS = "id, quantity, note, product_id, bundle_id, created_at, updated_at";
+
+    private final JdbcClient jdbc;
+
+    public JdbcOrderItemRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    private static OrderItem map(ResultSet rs, int row) throws SQLException {
+        return new OrderItem(
+                rs.getLong("id"),
+                rs.getInt("quantity"),
+                rs.getString("note"),
+                rs.getLong("product_id"),
+                rs.getObject("bundle_id", Long.class),
+                rs.getTimestamp("created_at").toInstant(),
+                rs.getTimestamp("updated_at").toInstant());
+    }
+
+    @Override
+    public OrderItem create(OrderItemInput in) {
+        KeyHolder keys = new GeneratedKeyHolder();
+        jdbc.sql("INSERT INTO order_items (quantity, note, product_id, bundle_id) VALUES (?, ?, ?, ?)")
+                .params(in.quantity(), in.note(), in.productID(), in.bundleID())
+                .update(keys, "id");
+        Number id = keys.getKey();
+        if (id == null) {
+            throw new IllegalStateException("insert order_item: no id returned");
+        }
+        return get(id.longValue());
+    }
+
+    @Override
+    public OrderItem get(long id) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM order_items WHERE id = ?")
+                .param(id)
+                .query(JdbcOrderItemRepository::map)
+                .optional()
+                .orElseThrow(NotFoundException::new);
+    }
+    @Override
+    public List<OrderItem> list(OrderItemFilter filter, int limit, int offset) {
+        List<String> where = new ArrayList<>();
+        List<Object> params = new ArrayList<>();
+        if (filter.productID() > 0) {
+            where.add("product_id = ?");
+            params.add(filter.productID());
+        }
+        if (filter.bundleID() > 0) {
+            where.add("bundle_id = ?");
+            params.add(filter.bundleID());
+        }
+        params.add(limit);
+        params.add(offset);
+        String condition = where.isEmpty() ? "" : " WHERE " + String.join(" AND ", where);
+        return jdbc.sql("SELECT " + COLUMNS + " FROM order_items" + condition + " ORDER BY id LIMIT ? OFFSET ?")
+                .params(params)
+                .query(JdbcOrderItemRepository::map)
+                .list();
+    }
+
+    @Override
+    public OrderItem update(long id, OrderItemInput in) {
+        int n = jdbc.sql("UPDATE order_items SET quantity = ?, note = ?, product_id = ?, bundle_id = ? WHERE id = ?")
+                .params(in.quantity(), in.note(), in.productID(), in.bundleID(), id)
+                .update();
+        if (n == 0) {
+            throw new NotFoundException();
+        }
+        return get(id);
+    }
+
+    @Override
+    public void delete(long id) {
+        if (jdbc.sql("DELETE FROM order_items WHERE id = ?").param(id).update() == 0) {
+            throw new NotFoundException();
+        }
+    }
+}

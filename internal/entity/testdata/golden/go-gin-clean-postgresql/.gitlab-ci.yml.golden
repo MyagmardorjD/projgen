@@ -1,0 +1,44 @@
+stages:
+  - test
+  - analyze
+  - build
+
+test:
+  stage: test
+  image: golang:1.99
+  script:
+    - test -z "$(gofmt -l .)"
+    - go vet ./...
+    - go test -race -coverprofile=coverage.out ./...
+    - go tool cover -func=coverage.out
+  artifacts:
+    paths:
+      - coverage.out
+
+# Needs the CI/CD variables SONAR_HOST_URL and SONAR_TOKEN (masked); skipped until SONAR_TOKEN is set.
+sonarqube:
+  stage: analyze
+  image:
+    name: sonarsource/sonar-scanner-cli:golden
+    entrypoint: [""]
+  needs: [test]
+  variables:
+    GIT_DEPTH: "0" # full history for SonarQube blame and new-code detection
+    SONAR_USER_HOME: "$CI_PROJECT_DIR/.sonar"
+  cache:
+    key: sonar
+    paths:
+      - .sonar/cache
+  script:
+    - sonar-scanner
+  rules:
+    - if: $SONAR_TOKEN
+
+build:
+  stage: build
+  image: golang:1.99
+  script:
+    - CGO_ENABLED=0 go build -o bin/shop ./cmd/server
+  artifacts:
+    paths:
+      - bin/
