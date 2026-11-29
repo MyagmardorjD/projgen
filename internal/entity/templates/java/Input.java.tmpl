@@ -1,6 +1,9 @@
 package {{.P.domain.Name}};
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+{{- if .HasDecimal}}
+import java.math.BigDecimal;
+{{- end}}
 {{- if .HasTime}}
 import java.time.Instant;
 {{- end}}
@@ -21,6 +24,14 @@ public record {{.E.Name}}Input(
             {{.Java}} = {{.JavaZero}};
         }
 {{- end}}
+{{- if eq .Type "decimal"}}
+        // Stored as NUMERIC(19,4): 9.5 becomes 9.5000. Values that do not fit
+        // are left for problems() to report; rescaling 1e999999999 would never end.
+        {{.Java}} = {{.Java}}.stripTrailingZeros();
+        if ({{.Java}}.scale() < 4 && {{.Java}}.precision() - {{.Java}}.scale() <= 15) {
+            {{.Java}} = {{.Java}}.setScale(4);
+        }
+{{- end}}
 {{- end}}
     }
 
@@ -36,6 +47,11 @@ public record {{.E.Name}}Input(
 {{- if eq .Type "string"}}
         if ({{.Java}}.codePointCount(0, {{.Java}}.length()) > 255) {
             problems.add("{{.JSON}} must be at most 255 characters");
+        }
+{{- end}}
+{{- if eq .Type "decimal"}}
+        if ({{.Java}}.scale() > 4 || {{.Java}}.precision() - {{.Java}}.scale() > 15) {
+            problems.add("{{.JSON}} must be a number with at most 15 digits before the point and 4 after it");
         }
 {{- end}}
 {{- if eq .Type "ref"}}

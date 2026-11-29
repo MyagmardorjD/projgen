@@ -47,6 +47,9 @@ func (s *{{.E.Name}}Service) Create(ctx context.Context, in {{$d}}.{{.E.Name}}In
 	if err := in.Validate(); err != nil {
 		return {{$d}}.{{.E.Name}}{}, fmt.Errorf("%w: %w", {{$d}}.ErrValidation, err)
 	}
+{{- if .HasDecimal}}
+	in = in.Normalize()
+{{- end}}
 {{- if .Refs}}
 	if err := s.checkRefs(ctx, in); err != nil {
 		return {{$d}}.{{.E.Name}}{}, err
@@ -82,6 +85,9 @@ func (s *{{.E.Name}}Service) Update(ctx context.Context, id int64, in {{$d}}.{{.
 	if err := in.Validate(); err != nil {
 		return {{$d}}.{{.E.Name}}{}, fmt.Errorf("%w: %w", {{$d}}.ErrValidation, err)
 	}
+{{- if .HasDecimal}}
+	in = in.Normalize()
+{{- end}}
 	if id <= 0 {
 		return {{$d}}.{{.E.Name}}{}, {{$d}}.ErrNotFound
 	}

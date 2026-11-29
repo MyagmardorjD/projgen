@@ -96,6 +96,7 @@ type Data struct {
 	SQL           SQL
 	MigrationsRel string // migrations folder relative to the repository package
 	HasTime       bool   // some field is a time
+	HasDecimal    bool   // some field is a decimal
 	Refs          []FieldData
 	Seeds         []Seed
 }
@@ -259,6 +260,9 @@ func newData(o options.Options, s Spec) Data {
 			fd.JavaParam = "Timestamp.from(" + fd.JavaParam + ")"
 			d.HasTime = true
 		}
+		if f.Type == "decimal" {
+			d.HasDecimal = true
+		}
 		if f.Type == "ref" {
 			fd.Target = names(f.Ref)
 			fd.RefGo, fd.RefVar = pascal(f.Name), camel(f.Name)
@@ -334,6 +338,10 @@ func typeInfo(t string, pg bool) (goType, sqlType, sample, sampleJSON string) {
 		return "int64", "BIGINT", "1", "1"
 	case "float":
 		return "float64", pick("DOUBLE PRECISION", "DOUBLE"), "9.5", "9.5"
+	case "decimal":
+		// Exact: json.Number keeps the digits as text, so 0.1 stays 0.1. The
+		// sample has the stored scale so repository round trips compare equal.
+		return "json.Number", "NUMERIC(19,4)", `"9.5000"`, "9.5"
 	case "bool":
 		return "bool", "BOOLEAN", "true", "true"
 	case "time":
@@ -359,6 +367,8 @@ func javaTypeInfo(t string) (typ, boxed, zero, sample, get string) {
 		return "long", "Long", "0L", "1L", "getLong"
 	case "float":
 		return "double", "Double", "0.0", "9.5", "getDouble"
+	case "decimal":
+		return "BigDecimal", "BigDecimal", "BigDecimal.ZERO.setScale(4)", `new BigDecimal("9.5000")`, "getBigDecimal"
 	case "bool":
 		return "boolean", "Boolean", "false", "true", "getBoolean"
 	case "time":
@@ -382,7 +392,7 @@ var (
 		// Methods of java.lang.Object; a record component with these names would clash.
 		"hashCode", "toString", "getClass", "notify", "notifyAll", "wait", "clone", "finalize", "equals"}
 	javaClasses = []string{"String", "Object", "Integer", "Long", "Double", "Boolean", "Instant", "Timestamp", "List",
-		"Map", "ArrayList", "Override", "Record", "Exception", "RuntimeException", "Class", "System", "Math", "Void",
+		"Map", "ArrayList", "BigDecimal", "Override", "Record", "Exception", "RuntimeException", "Class", "System", "Math", "Void",
 		"Repository", "Service", "Test", "Optional", "Entity", "Validation", "NotFound"}
 )
 
