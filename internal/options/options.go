@@ -5,6 +5,7 @@ package options
 import (
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -90,22 +91,61 @@ var (
 // DefaultModule suggests a module (Go) or base package (Java) for a project name.
 func DefaultModule(language, name string) string { return ModuleFor(language, "", name) }
 
+// Environment variables that replace the built-in default prefixes, so a
+// developer or team does not have to edit the module of every new project.
+const (
+	GoPrefixEnv   = "PROJGEN_GO_MODULE_PREFIX"
+	JavaPrefixEnv = "PROJGEN_JAVA_PACKAGE_PREFIX"
+)
+
+// JavaKeywords cannot be a part of a Java package.
+func JavaKeywords() []string { return slices.Clone(javaWords) }
+
+// DefaultPrefix is the prefix ModuleFor uses when none is given: the one
+// in GoPrefixEnv or JavaPrefixEnv, else the built-in one.
+func DefaultPrefix(language string) string {
+	env, def := GoPrefixEnv, "github.com/MyagmardorjD"
+	if language == "java" {
+		env, def = JavaPrefixEnv, "com.techpartners"
+	}
+	if p := strings.Trim(os.Getenv(env), "./ "); p != "" {
+		return p
+	}
+	return def
+}
+
+// CheckPrefixes reports a prefix set in the environment that gives
+// invalid modules, so the developer learns why before any question.
+func CheckPrefixes() error {
+	var errs []error
+	for _, lang := range []string{"go", "java"} {
+		env := GoPrefixEnv
+		if lang == "java" {
+			env = JavaPrefixEnv
+		}
+		if os.Getenv(env) == "" {
+			continue
+		}
+		if err := validModule(lang, ModuleFor(lang, "", "service")); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", env, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // ModuleFor builds a module (Go: prefix/name) or base package (Java:
-// prefix.name) from a prefix. An empty prefix uses the default one.
+// prefix.name) from a prefix. An empty prefix uses DefaultPrefix.
 func ModuleFor(language, prefix, name string) string {
 	prefix = strings.Trim(prefix, "./ ")
+	if prefix == "" {
+		prefix = DefaultPrefix(language)
+	}
 	if language == "java" {
-		if prefix == "" {
-			prefix = "com.techpartners"
-		}
 		pkg := strings.ToLower(regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(name, ""))
-		if pkg == "" || pkg[0] >= '0' && pkg[0] <= '9' {
-			pkg = "app" + pkg
+		if pkg == "" || pkg[0] >= '0' && pkg[0] <= '9' || slices.Contains(javaWords, pkg) {
+			pkg = "app" + pkg // a package cannot start with a digit or be a keyword
 		}
 		return prefix + "." + pkg
-	}
-	if prefix == "" {
-		prefix = "github.com/MyagmardorjD"
 	}
 	return prefix + "/" + name
 }

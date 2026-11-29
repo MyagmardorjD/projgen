@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -42,6 +43,10 @@ func openProductTestDB(t *testing.T) *sql.DB {
 	}
 	ups, _ := filepath.Glob(filepath.Join("../../../migrations", "*.up.sql"))
 	downs, _ := filepath.Glob(filepath.Join("../../../migrations", "*.down.sql"))
+	// Dropping a table drops the columns projgen add field added to it, and
+	// those ALTER TABLE downs fail while the table does not exist yet.
+	addColumns := regexp.MustCompile(`^\d+_add_.+\.down\.sql$`)
+	downs = slices.DeleteFunc(downs, func(f string) bool { return addColumns.MatchString(filepath.Base(f)) })
 	slices.Sort(ups)
 	slices.Sort(downs)
 	slices.Reverse(downs)

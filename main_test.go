@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MyagmardorjD/projgen/internal/options"
 	"github.com/MyagmardorjD/projgen/internal/versions"
 )
 
@@ -159,6 +160,30 @@ func TestNew_PresetAndName(t *testing.T) {
 	}
 }
 
+// A preset without a module prefix uses the one in the environment.
+func TestNew_ModulePrefixFromEnvironment(t *testing.T) {
+	home := fakeHome(t)
+	t.Setenv(options.GoPrefixEnv, "gitlab.example.com/backend")
+	args := []string{"new", "--preset", "go-minimal", "--name", "pay-api", "--offline", "--no-git", "--skip-tidy"}
+	var out bytes.Buffer
+	if err := run(args, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("run: %v\n%s", err, out.String())
+	}
+	b, err := os.ReadFile(filepath.Join(home, "source", "repos", "pay-api", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(b), "module gitlab.example.com/backend/pay-api\n") {
+		t.Errorf("go.mod:\n%s", b)
+	}
+
+	t.Setenv(options.GoPrefixEnv, "gitlab.example.com/back end")
+	err = run([]string{"new", "--preset", "go-minimal", "--name", "other", "--offline"}, strings.NewReader(""), &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), options.GoPrefixEnv) {
+		t.Fatalf("err = %v, want it to name %s", err, options.GoPrefixEnv)
+	}
+}
+
 func TestNew_PresetWithConfigRejected(t *testing.T) {
 	fakeHome(t)
 	err := run([]string{"new", "--preset", "go-minimal", "--config", writeConfig(t)}, strings.NewReader(""), &bytes.Buffer{})
@@ -239,5 +264,29 @@ func TestAddExtra(t *testing.T) {
 	}
 	if err := run([]string{"add", "extra", "docker", "--dir", dir, "--offline"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "already has docker") {
 		t.Errorf("adding docker twice: err = %v", err)
+	}
+}
+
+func TestAddField(t *testing.T) {
+	fakeHome(t)
+	dir := filepath.Join(t.TempDir(), "demo")
+	var out bytes.Buffer
+	if err := run([]string{"new", "--config", writeConfig(t), "--out", dir, "--offline", "--skip-tidy", "--no-git"}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("new: %v\n%s", err, out.String())
+	}
+	if err := run([]string{"add", "entity", "Product", "name:string:required", "--dir", dir}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("add entity: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := run([]string{"add", "field", "Product", "sku:string", "price:decimal", "--dir", dir}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("add field: %v\n%s", err, out.String())
+	}
+	for _, want := range []string{"Added sku:string price:decimal to Product", "updated  internal/model/product.go"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if err := run([]string{"add", "field", "Product", "sku:text", "--dir", dir}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "twice") {
+		t.Errorf("adding sku twice: err = %v", err)
 	}
 }

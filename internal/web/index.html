@@ -413,10 +413,10 @@ function moduleFor(language, prefix, name) {
   prefix = prefix.replace(/^[./ ]+|[./ ]+$/g, '');
   if (language === 'java') {
     let pkg = name.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
-    if (pkg === '' || /^[0-9]/.test(pkg)) pkg = 'app' + pkg;
-    return (prefix || 'com.techpartners') + '.' + pkg;
+    if (pkg === '' || /^[0-9]/.test(pkg) || (meta.java_keywords || []).includes(pkg)) pkg = 'app' + pkg;
+    return (prefix || meta.module_prefixes?.java || 'com.techpartners') + '.' + pkg;
   }
-  return (prefix || 'github.com/MyagmardorjD') + '/' + name;
+  return (prefix || meta.module_prefixes?.go || 'github.com/MyagmardorjD') + '/' + name;
 }
 
 function syncModule() {

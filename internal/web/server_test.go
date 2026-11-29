@@ -11,9 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/MyagmardorjD/projgen/internal/options"
 	"github.com/MyagmardorjD/projgen/internal/versions"
 )
 
@@ -124,6 +126,7 @@ func TestGuard(t *testing.T) {
 }
 
 func TestOptions(t *testing.T) {
+	t.Setenv(options.JavaPrefixEnv, "mn.example")
 	e := newEnv(t)
 	resp, err := e.srv.Client().Get(e.srv.URL + "/api/options")
 	if err != nil {
@@ -137,7 +140,12 @@ func TestOptions(t *testing.T) {
 		Versions      struct {
 			Rows []struct{ Name, Version string }
 		}
+		Prefixes map[string]string `json:"module_prefixes"`
+		Keywords []string          `json:"java_keywords"`
 	}](t, resp)
+	if got.Prefixes["java"] != "mn.example" || got.Prefixes["go"] == "" || !slices.Contains(got.Keywords, "class") {
+		t.Errorf("prefixes = %v, keywords = %v", got.Prefixes, got.Keywords)
+	}
 	if len(got.Frameworks["go"]) != 4 {
 		t.Errorf("frameworks = %v", got.Frameworks)
 	}

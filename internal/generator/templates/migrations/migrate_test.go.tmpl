@@ -1,18 +1,24 @@
 package {{.P.db.Name}}
 
 import (
+	"io/fs"
 	"os"
+	"regexp"
+	"slices"
 	"testing"
+
+	"{{.Opt.Module}}/migrations"
 )
 
 // TestMigrate runs every migration against TEST_DATABASE_URL, twice, to show
 // it works on a real database and is safe to repeat. Use a throwaway
-// database: the migrations are applied to it. Skipped without the variable.
+// database: it is emptied first, then migrated. Skipped without the variable.
 func TestMigrate(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("set TEST_DATABASE_URL to run migrations against a real database")
 	}
+	resetForMigrate(t, url)
 	for i := range 2 {
 		if err := Migrate(url); err != nil {
 			t.Fatalf("run %d: %v", i+1, err)
@@ -30,5 +36,38 @@ func TestMigrate(t *testing.T) {
 	}
 	if dirty {
 		t.Error("schema_migrations is dirty")
+	}
+}
+
+// resetForMigrate drops the tables the migrations create, newest first, and
+// the migration history, so a database left by an earlier run, or by
+// another project, starts empty.
+func resetForMigrate(t *testing.T, url string) {
+	t.Helper()
+	db, err := Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	downs, err := fs.Glob(migrations.FS, "*.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dropping a table drops the columns projgen add field added to it.
+	addColumns := regexp.MustCompile(`^\d+_add_.+\.down\.sql$`)
+	downs = slices.DeleteFunc(downs, addColumns.MatchString)
+	slices.Sort(downs)
+	slices.Reverse(downs)
+	for _, f := range downs {
+		b, err := fs.ReadFile(migrations.FS, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(b)); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	if _, err := db.Exec("DROP TABLE IF EXISTS schema_migrations"); err != nil {
+		t.Fatal(err)
 	}
 }

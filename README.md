@@ -181,6 +181,22 @@ module_prefix: gitlab.techpartners.asia/backend   # module = <prefix>/<нэр>
 
 Багтай хуваалцахын тулд preset файлуудаа нэг git repo-д хийж, гишүүн бүр clone хийгээд `PROJGEN_PRESETS`-д тэр хавтсыг заана. Буруу preset файл байвал алгасаж, анхааруулга хэвлэнэ.
 
+### Module-ийн анхдагч угтвар
+
+Preset ашиглахгүй эсвэл preset-д `module_prefix` байхгүй үед module-ийн угтварыг орчны хувьсагчаас авна:
+
+| Хувьсагч | Анхдагч | Жишээ → `pay-api` |
+| --- | --- | --- |
+| `PROJGEN_GO_MODULE_PREFIX` | `github.com/MyagmardorjD` | `gitlab.example.com/backend` → `gitlab.example.com/backend/pay-api` |
+| `PROJGEN_JAVA_PACKAGE_PREFIX` | `com.techpartners` | `mn.example` → `mn.example.payapi` |
+
+```bash
+export PROJGEN_GO_MODULE_PREFIX=gitlab.example.com/backend   # ~/.bashrc, ~/.zshrc-д нэмнэ
+setx PROJGEN_GO_MODULE_PREFIX gitlab.example.com/backend     # Windows
+```
+
+Энэ нь `projgen new`-ийн асуултын анхдагч утга, `--preset NAME --name NAME`, вэб хуудасны module талбарт хэрэглэгдэнэ. Preset-ийн `module_prefix` үүнээс давамгайлна. Буруу угтвар (жишээ нь хоосон зай, Java-ийн түлхүүр үг) өгвөл `projgen new` юу ч асуухаас өмнө аль хувьсагч буруу болохыг хэлнэ.
+
 ## Entity нэмэх (CRUD)
 
 Үүссэн төслийн хавтсанд:
@@ -222,6 +238,24 @@ Java (Spring Boot) төсөлд:
 Spring component scan хийдэг тул юу ч гараар холбох шаардлагагүй. Java-гийн түлхүүр үг (`class`, `new` г.м.) болон `String`, `List` зэрэг класстай давхцах нэрийг хүлээж авахгүй. Хоосон ирсэн тоо, bool талбар 0/false болно, `time` талбарыг заавал илгээнэ.
 
 Алдааны хариу (хоёр хэлэнд ижил): шалгалт буруу бол `422`, олдоогүй бол `404`, буруу id/JSON бол `400`, өөр бичлэг холбогдсон тул устгах боломжгүй бол `409`.
+
+### Байгаа entity-д талбар нэмэх
+
+```bash
+projgen add field Product sku:string:required stock:int
+projgen add field Category parent:ref:Category:optional
+```
+
+Go болон Java төсөлд ажиллана. projgen entity-ийн одоогийн талбаруудыг migration-уудаас нь (DB-гүй төсөлд `ProductInput` төрлөөс) уншаад, entity-ийн файлуудыг хуучин болон шинэ талбаруудтайгаар үүсгэж, ялгааг дискэн дээрх файлууд руу `git merge-file`-ээр гурван талт merge хийнэ (`projgen add extra`-тэй ижил). Тиймээс таны засварууд хадгалагдана. Үр дүн нь entity-г бүх талбартай нь анхнаас нь нэмсэнтэй ижил болохыг тест шалгадаг.
+
+| Юу | Хэрхэн |
+| --- | --- |
+| Migration | `<огноо>_add_sku_stock_to_products.up.sql` / `.down.sql` (Java: `V<огноо>__add_..._to_products.sql`): нэг `ALTER TABLE ... ADD COLUMN ...` |
+| Байгаа мөрүүд | `NOT NULL` баганад анхдагч утга авна: текст `''`, тоо `0`, `false`, `time` бол одоогийн цаг |
+| `ref` | Зөвхөн `:optional` (байгаа мөрүүдэд заах бичлэг байхгүй). Өөр entity-г заавал `main.go`-гийн `New...Service(...)` мөрийг шинэчилнэ |
+| Зөрчил | Шинэ талбар орох мөрийг та өөрчилсөн бол юу ч бичихгүй; `--force` нь `<<<<<<< project` / `>>>>>>> projgen` тэмдэгтэй бичнэ |
+
+Бусад entity-ийн repository тест эцэг мөрөө хуучин баганаараа оруулсаар байна (шинэ баганууд анхдагч утгаа авна). Хуучин projgen-ээр үүссэн Go repository тест DB-г цэвэрлэхдээ бүх `.down.sql`-ийг ажиллуулдаг тул `*_add_*.down.sql`-ийг алгасахаар `open<Entity>TestDB`-г гараар засна (шинэ төсөлд аль хэдийн хийгдсэн).
 
 ### Entity хоорондын холбоо (`ref`)
 
@@ -317,6 +351,23 @@ projgen new --offline   # шалгахгүй, хадгалсан хувилба�
 go test ./...                          # хурдан тестүүд
 PROJGEN_E2E=1 go test ./internal/generator -run BuildAndTest -timeout 30m
 ```
+
+### Fuzz тест
+
+Хэрэглэгчийн оруулгыг уншдаг функцуудад fuzz тест бий. `go test ./...` тэдгээрийн seed-ийг ажиллуулна, e2e workflow 7 хоног бүр шинэ оролт хайна:
+
+| Тест | Шалгадаг зүйл |
+| --- | --- |
+| `FuzzValidate`, `FuzzRender` (`internal/generator`) | `Validate` хүлээж авсан сонголт бүр үүсч, Go файл бүр зөв Go байна; зөв нэр бүрийн анхдагч module зөв байна |
+| `FuzzParse` (`internal/entity`) | Entity, баганын нэр нь энгийн SQL нэр; талбарууд `String()`-ээр буцааж уншигдана |
+| `FuzzReadBack` (`internal/entity`) | `projgen add field`-ийн уншдаг талбарууд entity-г үүсгэсэн талбаруудтай ижил (Go, Java, DB-тэй, DB-гүй) |
+| `FuzzKeepInsertions` (`internal/merge`) | Зөрчил шийдэх нь мөр алдахгүй, шинээр зохиохгүй |
+
+```bash
+go test ./internal/entity -run '^$' -fuzz FuzzReadBack -fuzztime 1m
+```
+
+Алдаа олдвол оролт нь `testdata/fuzz/<Тест>/`-д хадгалагдана; засаад тэр файлыг commit хийвэл seed болж үлдэнэ.
 
 ### Snapshot (golden) тест
 
