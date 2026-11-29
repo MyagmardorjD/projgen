@@ -184,7 +184,9 @@ func tail(b []byte, n int) []byte {
 
 // TestGeneratedJava_RealDatabase runs ./mvnw verify on a Java project with
 // migrations against real databases, so Flyway applies V1__init.sql
-// (MigrationTests). JDBC URLs come from PROJGEN_TEST_POSTGRES_JDBC and
+// (MigrationTests). Auth and Redis are on too: MigrationTests starts the
+// whole application, so it must supply their settings itself and need
+// nothing but the TEST_DATABASE_* variables. JDBC URLs come from PROJGEN_TEST_POSTGRES_JDBC and
 // PROJGEN_TEST_MYSQL_JDBC, credentials from PROJGEN_TEST_DB_USER and
 // PROJGEN_TEST_DB_PASSWORD. Needs PROJGEN_E2E_JAVA=1 and a matching JDK.
 func TestGeneratedJava_RealDatabase(t *testing.T) {
@@ -201,7 +203,7 @@ func TestGeneratedJava_RealDatabase(t *testing.T) {
 				t.Skipf("no JDBC URL for %s", db)
 			}
 			dir := t.TempDir()
-			if _, err := Generate(javaOpts("clean", db, "migrations"), testV, dir, Flags{}); err != nil {
+			if _, err := Generate(javaOpts("clean", db, "migrations", "auth", "redis"), testV, dir, Flags{}); err != nil {
 				t.Fatal(err)
 			}
 			mvnw := filepath.Join(dir, "mvnw")
