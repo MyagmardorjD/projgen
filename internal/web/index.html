@@ -108,6 +108,7 @@ details pre { font-family: var(--mono); font-size: 12px; background: var(--bg); 
       </section>
       <section><h2>Хэл</h2><div class="grid" id="language"></div></section>
       <section><h2>Framework</h2><div class="grid" id="framework"></div></section>
+      <section id="buildWrap" class="hidden"><h2>Build</h2><div class="grid" id="build"></div></section>
       <section><h2>Архитектур</h2><div class="grid" id="architecture"></div></section>
       <section><h2>Өгөгдлийн сан</h2><div class="grid" id="database"></div></section>
       <section><h2>Нэмэлт</h2><div class="grid" id="extras"></div></section>
@@ -249,6 +250,7 @@ function payload() {
       module: $('module').value.trim(),
       language: picked('language'),
       framework: picked('framework'),
+      build: picked('language') === 'java' && picked('build') === 'gradle' ? 'gradle' : '',
       architecture: picked('architecture'),
       database: picked('database'),
       extras: [...document.querySelectorAll('input[name="extras"]:checked')].map((n) => n.value),
@@ -462,6 +464,7 @@ function applyPreset() {
   check('language', p.language);
   onLanguage();
   check('framework', p.framework);
+  check('build', p.build || 'maven');
   check('architecture', p.architecture);
   check('database', p.database);
   for (const n of document.querySelectorAll('input[name="extras"]')) n.checked = (p.extras || []).includes(n.value);
@@ -490,6 +493,7 @@ function onLanguage() {
   choices($('framework'), 'framework', meta.frameworks[lang], 'radio');
   $('moduleLabel').textContent = lang === 'java' ? 'Java base package' : 'Go module зам';
   $('tidyWrap').classList.toggle('hidden', lang !== 'go');
+  $('buildWrap').classList.toggle('hidden', lang !== 'java');
   syncExtras(lang);
   syncModule();
 }
@@ -498,6 +502,7 @@ async function init() {
   meta = await (await api('/api/options')).json();
   choices($('language'), 'language', meta.languages, 'radio');
   choices($('framework'), 'framework', meta.frameworks[meta.languages[0].value], 'radio');
+  choices($('build'), 'build', meta.builds, 'radio');
   choices($('architecture'), 'architecture', meta.architectures, 'radio');
   choices($('database'), 'database', meta.databases, 'radio');
   choices($('extras'), 'extras', meta.extras, 'checkbox');

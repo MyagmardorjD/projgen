@@ -1,0 +1,50 @@
+stages:
+  - test
+  - analyze
+  - build
+
+variables:
+  GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false"
+
+cache:
+  paths:
+    - .gradle/wrapper
+    - .gradle/caches
+
+test:
+  stage: test
+  image: eclipse-temurin:0-golden-jdk
+  script:
+    - chmod +x gradlew
+    - ./gradlew build
+
+# Needs the CI/CD variables SONAR_HOST_URL and SONAR_TOKEN (masked); skipped until SONAR_TOKEN is set.
+sonarqube:
+  stage: analyze
+  image: eclipse-temurin:0-golden-jdk
+  variables:
+    GIT_DEPTH: "0" # full history for SonarQube blame and new-code detection
+    SONAR_USER_HOME: "$CI_PROJECT_DIR/.sonar"
+  cache:
+    - paths:
+        - .gradle/wrapper
+        - .gradle/caches
+    - key: sonar
+      paths:
+        - .sonar/cache
+  script:
+    - chmod +x gradlew
+    - ./gradlew build sonar
+  rules:
+    - if: $SONAR_TOKEN
+
+build:
+  stage: build
+  image: eclipse-temurin:0-golden-jdk
+  script:
+    - chmod +x gradlew
+    - ./gradlew bootJar
+  artifacts:
+    paths:
+      - build/libs/*.jar

@@ -1,0 +1,109 @@
+import org.springframework.boot.gradle.plugin.SpringBootPlugin
+
+plugins {
+    java
+    id("org.springframework.boot") version "{{index .V.Java "spring-boot"}}"
+{{- if .Sonar}}
+    jacoco
+    id("org.sonarqube") version "{{index .V.Java "sonar-gradle"}}"
+{{- end}}
+}
+
+group = "{{.BasePkg}}"
+version = "0.1.0"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of({{index .V.Java "lts"}})
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+// Logging is Log4j 2 (team standard), so Logback is excluded from every configuration.
+configurations.all {
+    exclude(group = "org.springframework.boot", module = "spring-boot-starter-logging")
+}
+
+dependencies {
+    // Spring Boot's dependency versions, as the Maven starter parent manages them.
+    implementation(platform(SpringBootPlugin.BOM_COORDINATES))
+
+    implementation("org.springframework.boot:spring-boot-starter")
+    implementation("org.springframework.boot:spring-boot-starter-log4j2")
+    implementation("org.apache.logging.log4j:log4j-layout-template-json")
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+{{- if .HasDB}}
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    runtimeOnly("{{.DB.JavaGroup}}:{{.DB.JavaArtifact}}")
+{{- end}}
+{{- if .Migrations}}
+    // Flyway applies src/main/resources/db/migration on start.
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
+    implementation("org.flywaydb:{{if eq .Opt.Database "postgresql"}}flyway-database-postgresql{{else}}flyway-mysql{{end}}")
+{{- end}}
+{{- if .Auth}}
+    // Bearer token (JWT) checks for /api/v1; see config/SecurityConfig.
+    implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
+{{- end}}
+{{- if .Observability}}
+    // Prometheus metrics at /metrics and OpenTelemetry tracing.
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
+    implementation("org.springframework.boot:spring-boot-starter-opentelemetry")
+    implementation("io.micrometer:micrometer-registry-prometheus")
+{{- end}}
+{{- if .Redis}}
+    // Redis cache for @Cacheable; see config/CacheConfig.
+    implementation("org.springframework.boot:spring-boot-starter-data-redis")
+    implementation("org.springframework.boot:spring-boot-starter-cache")
+{{- end}}
+{{- if .Opt.HasExtra "swagger"}}
+    // OpenAPI spec at /v3/api-docs, Swagger UI at /swagger-ui.html
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:{{index .V.Java "springdoc"}}")
+{{- end}}
+
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
+{{- if .HasDB}}
+    // The JDBC repository{{if .Migrations}} and migration{{end}} tests run against TEST_DATABASE_URL when it is set;
+    // as inputs, a new database reruns them instead of reporting them up to date.
+    inputs.property("testDatabaseUrl", providers.environmentVariable("TEST_DATABASE_URL").orElse(""))
+    inputs.property("testDatabaseUser", providers.environmentVariable("TEST_DATABASE_USER").orElse(""))
+{{- end}}
+{{- if .Sonar}}
+    finalizedBy(tasks.jacocoTestReport)
+{{- end}}
+}
+
+// Only the executable jar (bootJar): build/libs/{{.Opt.Name}}-0.1.0.jar.
+tasks.jar {
+    enabled = false
+}
+{{- if .Sonar}}
+
+// Test coverage for SonarQube: gradlew build writes {{.Build.Coverage}}.
+jacoco {
+    toolVersion = "{{index .V.Java "jacoco"}}"
+}
+
+tasks.jacocoTestReport {
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+// The server URL and token come from SONAR_HOST_URL and SONAR_TOKEN, never from this file.
+sonar {
+    properties {
+        property("sonar.projectKey", "{{.Opt.Name}}")
+        property("sonar.projectName", "{{.Opt.Name}}")
+    }
+}
+{{- end}}

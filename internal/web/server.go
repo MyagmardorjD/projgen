@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -152,7 +151,7 @@ func rows(v versions.Versions) versionsResp {
 	}
 	add("Java LTS", v.Java[versions.JavaLTS], "api.adoptium.net")
 	for _, k := range versions.JavaKeys[1:] {
-		add(k, v.Java[k], "Maven Central")
+		add(k, v.Java[k], versions.JavaSource(k))
 	}
 	return r
 }
@@ -169,6 +168,7 @@ func (s *Server) options(w http.ResponseWriter, _ *http.Request) {
 		"languages":      options.Languages,
 		"frameworks":     options.Frameworks,
 		"architectures":  options.Architectures,
+		"builds":         options.Builds,
 		"databases":      options.Databases,
 		"extras":         options.Extras,
 		"default_parent": create.DefaultParent(),
@@ -283,8 +283,8 @@ func (s *Server) zip(w http.ResponseWriter, r *http.Request) {
 	for _, n := range names {
 		h := &zip.FileHeader{Name: req.Options.Name + "/" + n, Method: zip.Deflate, Modified: time.Now()}
 		h.SetMode(0o644)
-		if path.Base(n) == "mvnw" {
-			h.SetMode(0o755) // keep the Maven Wrapper executable when unzipped on macOS and Linux
+		if generator.Executable(n) {
+			h.SetMode(0o755) // keep the wrapper executable when unzipped on macOS and Linux
 		}
 		f, err := zw.CreateHeader(h)
 		if err == nil {

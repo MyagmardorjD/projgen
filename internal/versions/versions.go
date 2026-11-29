@@ -7,6 +7,7 @@
 //   - GitHub Actions: api.github.com latest releases
 //   - Java LTS:       api.adoptium.net (Eclipse Temurin)
 //   - Java libraries: repo1.maven.org (Maven Central)
+//   - Gradle:         services.gradle.org, plugins.gradle.org
 //
 // Fetched versions are cached in the user config dir. Built-in defaults,
 // compiled into the binary, are used when the cache is missing and the
@@ -77,6 +78,8 @@ const (
 	JavaMavenWrapper = "maven-wrapper"
 	JavaSpringdoc    = "springdoc"
 	JavaJacoco       = "jacoco"
+	JavaGradle       = "gradle"       // from services.gradle.org
+	JavaSonarGradle  = "sonar-gradle" // org.sonarqube Gradle plugin, from the Gradle Plugin Portal
 )
 
 // JavaArtifacts maps a Java key to its Maven Central group/artifact path.
@@ -88,8 +91,26 @@ var JavaArtifacts = map[string]string{
 	JavaJacoco:       "org/jacoco/jacoco-maven-plugin",
 }
 
+// GradlePlugins maps a Java key to its path on the Gradle Plugin Portal.
+var GradlePlugins = map[string]string{
+	JavaSonarGradle: "org/sonarqube/org.sonarqube.gradle.plugin",
+}
+
+// JavaSource names where a Java key's version comes from.
+func JavaSource(key string) string {
+	switch {
+	case key == JavaLTS:
+		return "api.adoptium.net"
+	case key == JavaGradle:
+		return "services.gradle.org"
+	case GradlePlugins[key] != "":
+		return "Gradle Plugin Portal"
+	}
+	return "Maven Central"
+}
+
 // JavaKeys lists the Java versions in display order.
-var JavaKeys = []string{JavaLTS, JavaSpringBoot, JavaMaven, JavaMavenWrapper, JavaSpringdoc, JavaJacoco}
+var JavaKeys = []string{JavaLTS, JavaSpringBoot, JavaMaven, JavaMavenWrapper, JavaGradle, JavaSpringdoc, JavaJacoco, JavaSonarGradle}
 
 // Versions is one snapshot of technology versions.
 type Versions struct {
@@ -202,6 +223,8 @@ type Fetcher struct {
 	GitHub    string // https://api.github.com
 	Adoptium  string // https://api.adoptium.net
 	Maven     string // https://repo1.maven.org/maven2
+	Gradle    string // https://services.gradle.org
+	Plugins   string // https://plugins.gradle.org/m2
 }
 
 // NewFetcher returns a Fetcher for the real official sources.
@@ -214,6 +237,8 @@ func NewFetcher() *Fetcher {
 		GitHub:    "https://api.github.com",
 		Adoptium:  "https://api.adoptium.net",
 		Maven:     "https://repo1.maven.org/maven2",
+		Gradle:    "https://services.gradle.org",
+		Plugins:   "https://plugins.gradle.org/m2",
 	}
 }
 
@@ -256,11 +281,15 @@ func (f *Fetcher) Fetch(ctx context.Context) (Versions, error) {
 	}
 	do("java lts", func() (string, error) { return f.javaLTS(ctx) }, func(s string) { v.Java[JavaLTS] = s })
 	for key, path := range JavaArtifacts {
-		do(path, func() (string, error) { return f.mavenRelease(ctx, path) }, func(s string) { v.Java[key] = s })
+		do(path, func() (string, error) { return f.mavenRelease(ctx, f.Maven, path) }, func(s string) { v.Java[key] = s })
 	}
+	for key, path := range GradlePlugins {
+		do(path, func() (string, error) { return f.mavenRelease(ctx, f.Plugins, path) }, func(s string) { v.Java[key] = s })
+	}
+	do("gradle", func() (string, error) { return f.gradleVersion(ctx) }, func(s string) { v.Java[JavaGradle] = s })
 	wg.Wait()
 
-	if len(errs) < 1+len(Modules)+len(AlpineImages)+2+len(Actions)+1+len(JavaArtifacts) {
+	if len(errs) < 1+len(Modules)+len(AlpineImages)+2+len(Actions)+1+len(JavaArtifacts)+len(GradlePlugins)+1 {
 		v.FetchedAt = time.Now().UTC()
 	}
 	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
@@ -440,12 +469,30 @@ func (f *Fetcher) javaLTS(ctx context.Context) (string, error) {
 	return strconv.Itoa(info.MostRecentLTS), nil
 }
 
-var mavenVersionRe = regexp.MustCompile(`<version>(\d+)\.(\d+)\.(\d+)</version>`)
+var gradleRe = regexp.MustCompile(`^\d+\.\d+(\.\d+)?$`)
 
-// mavenRelease returns the highest stable x.y.z version listed in an
-// artifact's maven-metadata.xml (milestones and release candidates skipped).
-func (f *Fetcher) mavenRelease(ctx context.Context, path string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.Maven+"/"+path+"/maven-metadata.xml", nil)
+// gradleVersion returns the current Gradle release ("9.9.3").
+func (f *Fetcher) gradleVersion(ctx context.Context) (string, error) {
+	var cur struct {
+		Version string `json:"version"`
+	}
+	if err := f.getJSON(ctx, f.Gradle+"/versions/current", &cur); err != nil {
+		return "", err
+	}
+	if !gradleRe.MatchString(cur.Version) {
+		return "", fmt.Errorf("unexpected Gradle version %q", cur.Version)
+	}
+	return cur.Version, nil
+}
+
+// mavenVersionRe matches stable x.y.z versions, and x.y.z.build ones as
+// the SonarQube Gradle plugin uses.
+var mavenVersionRe = regexp.MustCompile(`<version>(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?</version>`)
+
+// mavenRelease returns the highest stable version listed in an artifact's
+// maven-metadata.xml under base (milestones and release candidates skipped).
+func (f *Fetcher) mavenRelease(ctx context.Context, base, path string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+path+"/maven-metadata.xml", nil)
 	if err != nil {
 		return "", err
 	}
@@ -462,21 +509,21 @@ func (f *Fetcher) mavenRelease(ctx context.Context, path string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	var best [3]int
-	found := false
+	var best [4]int
+	bestText := ""
 	for _, m := range mavenVersionRe.FindAllStringSubmatch(string(body), -1) {
-		var v [3]int
+		var v [4]int
 		for i := range v {
 			v[i], _ = strconv.Atoi(m[i+1])
 		}
-		if !found || slices.Compare(v[:], best[:]) > 0 {
-			best, found = v, true
+		if bestText == "" || slices.Compare(v[:], best[:]) > 0 {
+			best, bestText = v, strings.TrimSuffix(strings.TrimPrefix(m[0], "<version>"), "</version>")
 		}
 	}
-	if !found {
+	if bestText == "" {
 		return "", errors.New("no stable version listed")
 	}
-	return fmt.Sprintf("%d.%d.%d", best[0], best[1], best[2]), nil
+	return bestText, nil
 }
 
 // ProjgenRepo is the GitHub repository projgen is released from.

@@ -290,3 +290,27 @@ func TestAddField(t *testing.T) {
 		t.Errorf("adding sku twice: err = %v", err)
 	}
 }
+
+// A Gradle project gets the Gradle wrapper and Gradle next steps.
+func TestNew_JavaGradle(t *testing.T) {
+	fakeHome(t)
+	cfg := filepath.Join(t.TempDir(), "project.yaml")
+	os.WriteFile(cfg, []byte("name: pay-api\nmodule: com.example.payapi\nlanguage: java\nframework: spring-boot\n"+
+		"architecture: clean\ndatabase: none\nbuild: gradle\nextras: []\n"), 0o644)
+	dir := filepath.Join(t.TempDir(), "pay-api")
+	var out bytes.Buffer
+	if err := run([]string{"new", "--config", cfg, "--out", dir, "--offline", "--no-git"}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("run: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "./gradlew build          (Windows: gradlew.bat build)") || !strings.Contains(out.String(), "./gradlew bootRun") {
+		t.Errorf("next steps:\n%s", out.String())
+	}
+	for _, f := range []string{"build.gradle.kts", "settings.gradle.kts", "gradlew", "gradle/wrapper/gradle-wrapper.jar"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pom.xml")); err == nil {
+		t.Error("a Gradle project has pom.xml")
+	}
+}

@@ -23,13 +23,19 @@ jobs:
         with:
           distribution: temurin
           java-version: "{{index .V.Java "lts"}}"
+{{- if .Build.Gradle}}
+          cache: gradle
+      - name: Build and test
+        run: ./gradlew build
+{{- else}}
           cache: maven
       - name: Build and test
         run: ./mvnw -B verify
+{{- end}}
 {{- if .Sonar}}
       - name: SonarQube scan
         if: env.HAS_SONAR_TOKEN == 'true'
-        run: ./mvnw -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+        run: {{if .Build.Gradle}}./gradlew sonar{{else}}./mvnw -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar{{end}}
         env:
           SONAR_TOKEN: ${{"{{"}} secrets.SONAR_TOKEN {{"}}"}}
           SONAR_HOST_URL: ${{"{{"}} vars.SONAR_HOST_URL || secrets.SONAR_HOST_URL {{"}}"}}

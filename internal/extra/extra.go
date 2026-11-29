@@ -40,7 +40,8 @@ type Result struct {
 	Conflicts []string        // files that need a manual merge
 	Notes     []string        // things the developer should know or do
 
-	Java bool
+	Java  bool
+	Build generator.Build // Java: the build tool's commands
 }
 
 // Add adds the extras to the project at dir, which must hold the
@@ -69,7 +70,7 @@ func Add(dir string, names []string, v versions.Versions, force bool) (Result, e
 	if err := now.Validate(); err != nil {
 		return res, err
 	}
-	res.Options, res.Java = now, now.Language == "java"
+	res.Options, res.Java, res.Build = now, now.Language == "java", generator.JavaBuild(now)
 
 	base, err := generator.Render(old, v)
 	if err != nil {

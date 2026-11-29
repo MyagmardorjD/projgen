@@ -1,0 +1,62 @@
+package com.techpartners.shop.repository;
+
+import com.techpartners.shop.model.NotFoundException;
+import com.techpartners.shop.model.OrderItem;
+import com.techpartners.shop.model.OrderItemFilter;
+import com.techpartners.shop.model.OrderItemInput;
+import com.techpartners.shop.model.OrderItemRepository;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+/** Keeps order_items in memory, for tests. */
+public class InMemoryOrderItemRepository implements OrderItemRepository {
+
+    private final ConcurrentSkipListMap<Long, OrderItem> rows = new ConcurrentSkipListMap<>();
+    private final AtomicLong lastId = new AtomicLong();
+
+    @Override
+    public OrderItem create(OrderItemInput in) {
+        long id = lastId.incrementAndGet();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        OrderItem x = new OrderItem(id, in.quantity(), in.note(), in.productID(), in.bundleID(), now, now);
+        rows.put(id, x);
+        return x;
+    }
+
+    @Override
+    public OrderItem get(long id) {
+        OrderItem x = rows.get(id);
+        if (x == null) {
+            throw new NotFoundException();
+        }
+        return x;
+    }
+
+    @Override
+    public List<OrderItem> list(OrderItemFilter filter, int limit, int offset) {
+        return rows.values().stream()
+                .filter(x -> filter.productID() <= 0 || x.productID() == filter.productID())
+                .filter(x -> filter.bundleID() <= 0 || x.bundleID() != null && x.bundleID() == filter.bundleID())
+                .skip(offset).limit(limit).toList();
+    }
+
+    @Override
+    public OrderItem update(long id, OrderItemInput in) {
+        OrderItem x = rows.computeIfPresent(id, (k, old) -> new OrderItem(k, in.quantity(), in.note(), in.productID(), in.bundleID(),
+                old.createdAt(), Instant.now().truncatedTo(ChronoUnit.MICROS)));
+        if (x == null) {
+            throw new NotFoundException();
+        }
+        return x;
+    }
+
+    @Override
+    public void delete(long id) {
+        if (rows.remove(id) == null) {
+            throw new NotFoundException();
+        }
+    }
+}

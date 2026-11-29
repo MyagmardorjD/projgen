@@ -10,7 +10,7 @@
 | Хэл | Framework | Build |
 | --- | --- | --- |
 | Go | Gin, Echo, Fiber, net/http | `go` |
-| Java | Spring Boot (Log4j 2 JSON logging, Logback хасагдсан) | Maven Wrapper (`mvnw`), JDK = хамгийн сүүлийн LTS |
+| Java | Spring Boot (Log4j 2 JSON logging, Logback хасагдсан) | Maven Wrapper (`mvnw`, анхдагч) эсвэл Gradle Wrapper (`gradlew`, Kotlin DSL), JDK = хамгийн сүүлийн LTS |
 
 Хоёулаа Layered / Clean / Hexagonal бүтэц, PostgreSQL / MySQL / DB-гүй сонголттой.
 
@@ -98,7 +98,7 @@ extras: [docker, docker-compose, gitlab-ci, swagger, migrations]   # + github-ac
 | `auth` | `/api/v1/*` бүхэлдээ `Authorization: Bearer <JWT>` шаардана (HS256, `sub`+`exp` заавал, `JWT_SECRET` ≥ 32 байт, `JWT_ISSUER`/`JWT_AUDIENCE` сонголттой). golang-jwt, `GET /api/v1/me`, хөгжүүлэлтийн token: `go run ./cmd/token -sub alice` | Spring Security resource server (`SecurityConfig`), `MeController`, бодит сервер дээрх `ServerTests` |
 | `observability` | `GET /metrics` (Prometheus: `http_request_duration_seconds{method,route,status}` + Go runtime), хүсэлт бүрт OpenTelemetry span (`traceparent` үргэлжилнэ), логт `trace_id`/`span_id`. `OTEL_EXPORTER_OTLP_ENDPOINT` өгвөл OTLP/HTTP-ээр илгээнэ | Actuator + Micrometer: `GET /metrics`, OpenTelemetry tracing (`TRACING_EXPORT_ENABLED=true` үед илгээнэ), логт `trace_id`/`span_id` |
 | `redis` | `cache` пакет (go-redis: JSON `Get`/`Set`/`Delete`, TTL, үйлчилгээний нэрийн угтвар), `/health` Redis-ийг ping хийнэ, `TEST_REDIS_URL`-тэй тест | Spring Data Redis + `@EnableCaching` (`@Cacheable`, `CACHE_TTL`), `/health` Redis-ийг ping хийнэ |
-| `sonarqube` | `sonar-project.properties` (project key = төслийн нэр, `sonar.sources`/`sonar.tests`, `*_test.go`-г эх кодоос хасна, `sonar.go.coverage.reportPaths=coverage.out`); CI `go test -coverprofile=coverage.out` ажиллуулна | `pom.xml`-д JaCoCo plugin (`./mvnw verify` → `target/site/jacoco/jacoco.xml`) болон `sonar.projectKey`, `sonar.coverage.jacoco.xmlReportPaths` |
+| `sonarqube` | `sonar-project.properties` (project key = төслийн нэр, `sonar.sources`/`sonar.tests`, `*_test.go`-г эх кодоос хасна, `sonar.go.coverage.reportPaths=coverage.out`); CI `go test -coverprofile=coverage.out` ажиллуулна | `pom.xml`-д JaCoCo plugin (`./mvnw verify` → `target/site/jacoco/jacoco.xml`) болон `sonar.projectKey`, `sonar.coverage.jacoco.xmlReportPaths`. Gradle: `jacoco`, `org.sonarqube` plugin (`./gradlew build` → `build/reports/jacoco/test/jacocoTestReport.xml`) |
 
 `/health` болон `/metrics` нийтэд нээлттэй хэвээр. Нууц утгуудад анхдагч утга байхгүй (docker-compose ч `JWT_SECRET`-ийг `.env`-ээс шаардана). docker-compose сонгосон бол `redis` service нэмэгдэнэ.
 
@@ -115,12 +115,12 @@ extras: [docker, docker-compose, gitlab-ci, swagger, migrations]   # + github-ac
 
 Төлбөрийн client-ууд `payment` пакетэд (layered/clean: `internal/payment`, hexagonal: `internal/adapters/payment`) үүсч, `cmd/server` асахдаа тохиргооноос үүсгэнэ. Заавал хэрэгтэй хувьсагч дутуу бол асахгүй. Нууц утгууд `.env.example`-д хоосон, docker-compose-д `.env`-ээс шаардагдана; кодонд, логт бичигдэхгүй. Үүссэн тестүүд сүлжээ шаардахгүй (QPay-г `httptest`-ээр дуурайна).
 
-`sonarqube`-ийг `github-actions` эсвэл `gitlab-ci`-тэй хамт сонговол CI-д SonarQube scan алхам нэмэгдэнэ (GitHub: `SonarSource/sonarqube-scan-action` / `sonar-maven-plugin`, GitLab: `analyze` stage дахь `sonarqube` job). Серверийн хаяг, token-ийг зөвхөн CI-ийн нууц утгаас уншина, үүссэн файлд token хэзээ ч бичигдэхгүй:
+`sonarqube`-ийг `github-actions` эсвэл `gitlab-ci`-тэй хамт сонговол CI-д SonarQube scan алхам нэмэгдэнэ (GitHub: `SonarSource/sonarqube-scan-action` / `sonar-maven-plugin` / `./gradlew sonar`, GitLab: `analyze` stage дахь `sonarqube` job). Серверийн хаяг, token-ийг зөвхөн CI-ийн нууц утгаас уншина, үүссэн файлд token хэзээ ч бичигдэхгүй:
 
 - GitHub: repository secret `SONAR_TOKEN`, `SONAR_HOST_URL`-ийг repository variable (эсвэл secret) болгоно.
 - GitLab: CI/CD variables `SONAR_HOST_URL`, `SONAR_TOKEN` (masked).
 
-`SONAR_TOKEN` тохируулаагүй үед scan алхам алгасагдана (CI унахгүй). SonarQube дээр төслийн нэртэй ижил key-тэй project үүсгээд token гаргана. Өөрийн машин дээрээс scan хийх заавар үүссэн төслийн `README.md`-ийн "SonarQube" хэсэгт бий (Go: `sonarsource/sonar-scanner-cli` docker image, Java: `./mvnw verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar`).
+`SONAR_TOKEN` тохируулаагүй үед scan алхам алгасагдана (CI унахгүй). SonarQube дээр төслийн нэртэй ижил key-тэй project үүсгээд token гаргана. Өөрийн машин дээрээс scan хийх заавар үүссэн төслийн `README.md`-ийн "SonarQube" хэсэгт бий (Go: `sonarsource/sonar-scanner-cli` docker image, Java: `./mvnw verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar` эсвэл `./gradlew build sonar`).
 
 Java төслийн хувьд:
 
@@ -131,7 +131,10 @@ language: java
 framework: spring-boot
 architecture: clean
 database: postgresql
+build: gradle                            # maven (анхдагч) | gradle
 ```
+
+`build: gradle` бол `pom.xml`, `mvnw`-ийн оронд `build.gradle.kts`, `settings.gradle.kts`, `gradlew` (+ `gradle/wrapper/`) үүснэ. Хамаарлууд ижил (Spring Boot BOM-оор хувилбар нь удирдагдана, Logback бүх configuration-оос хасагдана), Dockerfile, GitHub Actions, GitLab CI, төслийн README нь `./gradlew build` / `bootRun` / `bootJar`-ийг ашиглана. `./gradlew build` нь `build/libs/<нэр>-0.1.0.jar` (ажиллуулах jar ганцаараа) үүсгэнэ. `TEST_DATABASE_URL` өөрчлөгдөхөд Gradle тестээ "up to date" гэж алгасахгүй, дахин ажиллуулна. `projgen new`-д Java сонгоход Build асуулт, вэб хуудсанд Build хэсэг гарна. `projgen add entity`, `add field`, `add extra` хоёуланд ижил ажиллана.
 
 Үүссэн төсөл бүрт: `/health` (DB ping), `/api/v1/hello` жишээ endpoint, request_id-тай JSON logging, env-ээс уншдаг config, graceful shutdown, unit test.
 
@@ -331,6 +334,10 @@ Go болон Java төсөлд ажиллана. projgen төслийг одо�
 | PostgreSQL image | Docker Hub (official) | Хамгийн сүүлийн `<major>-alpine` (beta биш) |
 | MySQL image | Docker Hub (official) | `lts` tag-ийн заадаг хувилбар |
 | actions/checkout, actions/setup-go | GitHub releases | Сүүлийн major (`v7` г.м.) |
+| Java LTS | api.adoptium.net | Хамгийн сүүлийн LTS |
+| Spring Boot, Maven, Maven Wrapper, springdoc, JaCoCo | Maven Central | Хамгийн сүүлийн stable |
+| Gradle | services.gradle.org | Одоогийн release |
+| SonarQube Gradle plugin (`org.sonarqube`) | Gradle Plugin Portal | Хамгийн сүүлийн stable |
 
 ```bash
 projgen update     # одоо шалгаж шинэчилнэ
@@ -389,5 +396,5 @@ Snapshot-ууд технологийн хувилбараас хамаардаг
 | Workflow | Хэзээ | Юу хийдэг |
 | --- | --- | --- |
 | `ci.yml` | push, PR бүрт | gofmt, go vet, go test (Ubuntu + Windows), race detector |
-| `e2e.yml` | Даваа гараг бүр 09:00 (Улаанбаатар), generator өөрчлөгдөхөд, гараар | 36 хослолыг entity-тэй болон entity-гүйгээр хамгийн сүүлийн хувилбараар шалгана. Entity-тэй 4 Go төсөлд `projgen add extra`-ээр бүх нэмэлтийг нэмээд build, тест хийнэ. Үүссэн repository-г жинхэнэ PostgreSQL, MySQL дээр шалгана. 9 Java хослолыг entity-тэй болон entity-гүйгээр `mvnw verify`-ээр, Java-гийн JDBC repository-г жинхэнэ DB дээр шалгана. Эвдэрвэл issue нээнэ |
+| `e2e.yml` | Даваа гараг бүр 09:00 (Улаанбаатар), generator өөрчлөгдөхөд, гараар | 36 хослолыг entity-тэй болон entity-гүйгээр хамгийн сүүлийн хувилбараар шалгана. Entity-тэй 4 Go төсөлд `projgen add extra`-ээр бүх нэмэлтийг нэмээд build, тест хийнэ. Үүссэн repository-г жинхэнэ PostgreSQL, MySQL дээр шалгана. 9 Java хослолыг `mvnw verify`-ээр, 3-ыг `gradlew build`-ээр (entity-тэй болон entity-гүйгээр), Java-гийн JDBC repository-г жинхэнэ DB дээр шалгана. Эвдэрвэл issue нээнэ |
 | Dependabot | 7 хоног бүр | projgen-ий Go dependency, Actions-ийн хувилбарыг шинэчлэх PR |

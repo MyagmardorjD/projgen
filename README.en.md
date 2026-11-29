@@ -10,7 +10,7 @@ A tool that generates a working project skeleton from the technologies a develop
 | Language | Framework | Build |
 | --- | --- | --- |
 | Go | Gin, Echo, Fiber, net/http | `go` |
-| Java | Spring Boot (Log4j 2 JSON logging, Logback removed) | Maven Wrapper (`mvnw`), JDK = latest LTS |
+| Java | Spring Boot (Log4j 2 JSON logging, Logback removed) | Maven Wrapper (`mvnw`, default) or Gradle Wrapper (`gradlew`, Kotlin DSL), JDK = latest LTS |
 
 Both offer a Layered, Clean or Hexagonal layout and PostgreSQL, MySQL or no database.
 
@@ -98,7 +98,7 @@ extras: [docker, docker-compose, gitlab-ci, swagger, migrations]   # + github-ac
 | `auth` | All of `/api/v1/*` requires `Authorization: Bearer <JWT>` (HS256, `sub` and `exp` required, `JWT_SECRET` at least 32 bytes, optional `JWT_ISSUER`/`JWT_AUDIENCE`). Uses golang-jwt; adds `GET /api/v1/me` and a development token tool: `go run ./cmd/token -sub alice` | Spring Security resource server (`SecurityConfig`), `MeController`, `ServerTests` against a real server |
 | `observability` | `GET /metrics` (Prometheus: `http_request_duration_seconds{method,route,status}` plus the Go runtime), an OpenTelemetry span per request (continues `traceparent`), `trace_id`/`span_id` in the logs. Exports over OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set | Actuator + Micrometer: `GET /metrics`, OpenTelemetry tracing (exported when `TRACING_EXPORT_ENABLED=true`), `trace_id`/`span_id` in the logs |
 | `redis` | A `cache` package (go-redis: JSON `Get`/`Set`/`Delete`, TTL, a service-name key prefix); `/health` pings Redis; tests that use `TEST_REDIS_URL` | Spring Data Redis + `@EnableCaching` (`@Cacheable`, `CACHE_TTL`); `/health` pings Redis |
-| `sonarqube` | `sonar-project.properties` (project key = project name, `sonar.sources`/`sonar.tests`, `*_test.go` excluded from sources, `sonar.go.coverage.reportPaths=coverage.out`); CI runs `go test -coverprofile=coverage.out` | JaCoCo in `pom.xml` (`./mvnw verify` → `target/site/jacoco/jacoco.xml`), plus `sonar.projectKey` and `sonar.coverage.jacoco.xmlReportPaths` |
+| `sonarqube` | `sonar-project.properties` (project key = project name, `sonar.sources`/`sonar.tests`, `*_test.go` excluded from sources, `sonar.go.coverage.reportPaths=coverage.out`); CI runs `go test -coverprofile=coverage.out` | JaCoCo in `pom.xml` (`./mvnw verify` → `target/site/jacoco/jacoco.xml`), plus `sonar.projectKey` and `sonar.coverage.jacoco.xmlReportPaths`. Gradle: the `jacoco` and `org.sonarqube` plugins (`./gradlew build` → `build/reports/jacoco/test/jacocoTestReport.xml`) |
 
 `/health` and `/metrics` stay public. Secrets have no defaults (docker-compose also requires `JWT_SECRET` from `.env`). With docker-compose, a `redis` service is added.
 
@@ -115,12 +115,12 @@ Extras for the Go libraries of [techpartners-asia](https://github.com/techpartne
 
 The payment clients live in a `payment` package (`internal/payment` for layered and clean, `internal/adapters/payment` for hexagonal) and `cmd/server` builds them from the configuration on start. A missing required variable stops the app from starting. Secrets are empty in `.env.example`, required from `.env` in docker-compose, and never written to code or logs. The generated tests need no network (QPay is faked with `httptest`).
 
-With `sonarqube` plus `github-actions` or `gitlab-ci`, CI gets a SonarQube scan step (GitHub: `SonarSource/sonarqube-scan-action` / `sonar-maven-plugin`; GitLab: a `sonarqube` job in the `analyze` stage). The server URL and token are read only from CI secrets; no generated file ever contains a token:
+With `sonarqube` plus `github-actions` or `gitlab-ci`, CI gets a SonarQube scan step (GitHub: `SonarSource/sonarqube-scan-action` / `sonar-maven-plugin` / `./gradlew sonar`; GitLab: a `sonarqube` job in the `analyze` stage). The server URL and token are read only from CI secrets; no generated file ever contains a token:
 
 - GitHub: repository secret `SONAR_TOKEN`, and `SONAR_HOST_URL` as a repository variable (or secret).
 - GitLab: CI/CD variables `SONAR_HOST_URL` and `SONAR_TOKEN` (masked).
 
-Without `SONAR_TOKEN` the scan step is skipped and CI still passes. On SonarQube, create a project whose key is the project name and generate a token. The generated project's `README.md` explains how to scan from your own machine in its "SonarQube" section (Go: the `sonarsource/sonar-scanner-cli` docker image; Java: `./mvnw verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar`).
+Without `SONAR_TOKEN` the scan step is skipped and CI still passes. On SonarQube, create a project whose key is the project name and generate a token. The generated project's `README.md` explains how to scan from your own machine in its "SonarQube" section (Go: the `sonarsource/sonar-scanner-cli` docker image; Java: `./mvnw verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar` or `./gradlew build sonar`).
 
 For a Java project:
 
@@ -131,7 +131,10 @@ language: java
 framework: spring-boot
 architecture: clean
 database: postgresql
+build: gradle                            # maven (default) | gradle
 ```
+
+With `build: gradle`, the project gets `build.gradle.kts`, `settings.gradle.kts` and `gradlew` (plus `gradle/wrapper/`) instead of `pom.xml` and `mvnw`. The dependencies are the same (versions managed by the Spring Boot BOM, Logback excluded from every configuration), and the Dockerfile, GitHub Actions, GitLab CI and the project's README use `./gradlew build` / `bootRun` / `bootJar`. `./gradlew build` writes `build/libs/<name>-0.1.0.jar` (only the executable jar). Changing `TEST_DATABASE_URL` reruns the tests instead of Gradle reporting them up to date. `projgen new` asks for the build tool when you pick Java, and the web UI shows a Build section. `projgen add entity`, `add field` and `add extra` work the same with both.
 
 Every generated project has `/health` (with a database ping), an example `/api/v1/hello` endpoint, JSON logging with a request_id, configuration read from the environment, graceful shutdown and unit tests.
 
@@ -331,6 +334,10 @@ Generated projects use the latest versions from the official sources:
 | PostgreSQL image | Docker Hub (official) | Latest `<major>-alpine` (not beta) |
 | MySQL image | Docker Hub (official) | The version the `lts` tag points to |
 | actions/checkout, actions/setup-go | GitHub releases | Latest major (`v7`, …) |
+| Java LTS | api.adoptium.net | Latest LTS |
+| Spring Boot, Maven, Maven Wrapper, springdoc, JaCoCo | Maven Central | Latest stable |
+| Gradle | services.gradle.org | Current release |
+| SonarQube Gradle plugin (`org.sonarqube`) | Gradle Plugin Portal | Latest stable |
 
 ```bash
 projgen update     # check and update now
@@ -389,5 +396,5 @@ Snapshots don't depend on technology versions (they are replaced with placeholde
 | Workflow | When | What it does |
 | --- | --- | --- |
 | `ci.yml` | Every push and PR | gofmt, go vet, go test (Ubuntu + Windows), race detector |
-| `e2e.yml` | Mondays 09:00 (Ulaanbaatar), when the generator changes, by hand | Checks the 36 combinations with and without entities on the latest versions. Adds every extra with `projgen add extra` to 4 Go projects with entities, then builds and tests them. Checks the generated repositories on real PostgreSQL and MySQL. Runs `mvnw verify` on 9 Java combinations with and without entities, and the Java JDBC repositories on real databases. Opens an issue when something breaks |
+| `e2e.yml` | Mondays 09:00 (Ulaanbaatar), when the generator changes, by hand | Checks the 36 combinations with and without entities on the latest versions. Adds every extra with `projgen add extra` to 4 Go projects with entities, then builds and tests them. Checks the generated repositories on real PostgreSQL and MySQL. Runs `mvnw verify` on 9 Java combinations and `gradlew build` on 3 (with and without entities), and the Java JDBC repositories on real databases. Opens an issue when something breaks |
 | Dependabot | Weekly | PRs that update projgen's Go dependencies and the Actions versions |

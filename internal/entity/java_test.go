@@ -33,6 +33,10 @@ func javaCombos() []options.Options {
 	out = append(out, options.Options{Name: "shop", Module: "com.techpartners.shop", Language: "java",
 		Framework: "spring-boot", Architecture: "hexagonal", Database: "postgresql",
 		Extras: []string{"migrations", "auth", "redis"}})
+	// Gradle instead of Maven.
+	out = append(out, options.Options{Name: "shop", Module: "com.techpartners.shop", Language: "java",
+		Framework: "spring-boot", Architecture: "clean", Database: "postgresql", Build: "gradle",
+		Extras: []string{"migrations"}})
 	return out
 }
 
@@ -45,6 +49,9 @@ func javaName(o options.Options) string {
 		if o.HasExtra(e) {
 			n += "-" + e
 		}
+	}
+	if o.Gradle() {
+		n += "-gradle"
 	}
 	return n
 }
@@ -165,20 +172,25 @@ func TestMigrationStamp_NeverRepeats(t *testing.T) {
 	}
 }
 
+// mvnw builds and tests a Java project with its wrapper: ./mvnw verify, or
+// ./gradlew build in a Gradle project.
 func mvnw(t *testing.T, dir string, env []string) {
 	t.Helper()
-	bin := filepath.Join(dir, "mvnw")
-	if runtime.GOOS == "windows" {
-		bin = filepath.Join(dir, "mvnw.cmd")
+	bin, args := "mvnw", []string{"-B", "-q", "verify"}
+	if _, err := os.Stat(filepath.Join(dir, "gradlew")); err == nil {
+		bin, args = "gradlew", []string{"-q", "build"}
 	}
-	cmd := exec.Command(bin, "-B", "-q", "verify")
+	if runtime.GOOS == "windows" {
+		bin = map[string]string{"mvnw": "mvnw.cmd", "gradlew": "gradlew.bat"}[bin]
+	}
+	cmd := exec.Command(filepath.Join(dir, bin), args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if len(out) > 6000 {
 			out = out[len(out)-6000:]
 		}
-		t.Fatalf("mvnw verify: %v\n%s", err, out)
+		t.Fatalf("%s %s: %v\n%s", bin, strings.Join(args, " "), err, out)
 	}
 }
 
@@ -211,27 +223,31 @@ func TestAddedJava_RealDatabase(t *testing.T) {
 		"postgresql": os.Getenv("PROJGEN_TEST_POSTGRES_JDBC"),
 		"mysql":      os.Getenv("PROJGEN_TEST_MYSQL_JDBC"),
 	}
-	for _, db := range []string{"postgresql", "mysql"} {
-		// With Flyway the test migrates; without it the test runs the table's script.
-		for _, flyway := range []bool{true, false} {
-			t.Run(db+map[bool]string{true: "-flyway", false: "-script"}[flyway], func(t *testing.T) {
-				if urls[db] == "" {
-					t.Skipf("no JDBC URL for %s", db)
-				}
-				o := options.Options{Name: "shop", Module: "com.techpartners.shop", Language: "java",
-					Framework: "spring-boot", Architecture: "clean", Database: db}
-				if flyway {
-					o.Extras = []string{"migrations"}
-				}
-				dir := newProject(t, o)
-				mustAdd(t, dir, "Product", testFields)
-				mustAdd(t, dir, "order_item", itemFields)
-				mvnw(t, dir, []string{
-					"TEST_DATABASE_URL=" + urls[db],
-					"TEST_DATABASE_USER=" + os.Getenv("PROJGEN_TEST_DB_USER"),
-					"TEST_DATABASE_PASSWORD=" + os.Getenv("PROJGEN_TEST_DB_PASSWORD"),
-				})
+	// With Flyway the test migrates; without it the test runs the table's script.
+	type tc struct {
+		db, build string
+		flyway    bool
+	}
+	cases := []tc{{"postgresql", "", true}, {"postgresql", "", false}, {"mysql", "", true}, {"mysql", "", false}, {"postgresql", "gradle", true}}
+	for _, c := range cases {
+		db, flyway := c.db, c.flyway
+		t.Run(db+map[bool]string{true: "-flyway", false: "-script"}[flyway]+map[string]string{"gradle": "-gradle"}[c.build], func(t *testing.T) {
+			if urls[db] == "" {
+				t.Skipf("no JDBC URL for %s", db)
+			}
+			o := options.Options{Name: "shop", Module: "com.techpartners.shop", Language: "java",
+				Framework: "spring-boot", Architecture: "clean", Database: db, Build: c.build}
+			if flyway {
+				o.Extras = []string{"migrations"}
+			}
+			dir := newProject(t, o)
+			mustAdd(t, dir, "Product", testFields)
+			mustAdd(t, dir, "order_item", itemFields)
+			mvnw(t, dir, []string{
+				"TEST_DATABASE_URL=" + urls[db],
+				"TEST_DATABASE_USER=" + os.Getenv("PROJGEN_TEST_DB_USER"),
+				"TEST_DATABASE_PASSWORD=" + os.Getenv("PROJGEN_TEST_DB_PASSWORD"),
 			})
-		}
+		})
 	}
 }

@@ -1,0 +1,14 @@
+name: shop
+module: com.techpartners.shop
+language: java
+framework: spring-boot
+architecture: layered
+database: mysql
+build: gradle
+extras:
+    - docker
+    - github-actions
+    - gitlab-ci
+    - swagger
+    - migrations
+    - sonarqube

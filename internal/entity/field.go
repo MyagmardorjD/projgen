@@ -35,7 +35,7 @@ func AddField(dir, name string, args []string, force bool, now time.Time) (Resul
 	if err != nil {
 		return res, err
 	}
-	res.Java, res.AutoMigrate = o.Language == "java", o.HasExtra("migrations")
+	res.Java, res.AutoMigrate, res.Build = o.Language == "java", o.HasExtra("migrations"), generator.JavaBuild(o)
 	e := names(name)
 	old, err := currentSpec(dir, o.Language == "java", generator.NewData(o, versions.Defaults()).P, e)
 	if err != nil {
