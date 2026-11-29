@@ -9,6 +9,9 @@ import {{.P.domain.Name}}.{{.E.Name}};
 import {{.P.domain.Name}}.{{.E.Name}}Filter;
 {{- end}}
 import {{.P.domain.Name}}.{{.E.Name}}Input;
+{{- if .HasDecimal}}
+import java.math.BigDecimal;
+{{- end}}
 {{- if .HasTime}}
 import java.time.Instant;
 {{- end}}

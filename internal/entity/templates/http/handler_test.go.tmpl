@@ -39,6 +39,11 @@ func Test{{.E.Name}}Routes(t *testing.T) {
 {{- if .FirstRequired}}
 		{"create without {{.FirstRequired.JSON}}", http.MethodPost, base, `{}`, http.StatusUnprocessableEntity, "{{.FirstRequired.JSON}} is required"},
 {{- end}}
+{{- range .Fields}}
+{{- if eq .Type "decimal"}}
+		{"create with imprecise {{.JSON}}", http.MethodPost, base, `{ {{- $.SampleJSON -}} ,"{{.JSON}}":0.00001}`, http.StatusUnprocessableEntity, "{{.JSON}} must be a number"},
+{{- end}}
+{{- end}}
 		{"get", http.MethodGet, base + "/1", "", http.StatusOK, `"id":1`},
 		{"get missing", http.MethodGet, base + "/999", "", http.StatusNotFound, "not found"},
 		{"get bad id", http.MethodGet, base + "/abc", "", http.StatusBadRequest, "invalid id"},

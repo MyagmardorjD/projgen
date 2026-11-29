@@ -32,6 +32,11 @@ func Test{{.E.Name}}Service_Create(t *testing.T) {
 {{- if .Required}}
 		{"{{.JSON}} blank", func(in *{{$d}}.{{$.E.Name}}Input) { in.{{.Go}} = "  " }, {{$d}}.ErrValidation},
 {{- end}}
+{{- if eq .Type "decimal"}}
+		{"{{.JSON}} too precise", func(in *{{$d}}.{{$.E.Name}}Input) { in.{{.Go}} = "0.00001" }, {{$d}}.ErrValidation},
+		{"{{.JSON}} too large", func(in *{{$d}}.{{$.E.Name}}Input) { in.{{.Go}} = "1234567890123456" }, {{$d}}.ErrValidation},
+		{"{{.JSON}} exponent", func(in *{{$d}}.{{$.E.Name}}Input) { in.{{.Go}} = "1e3" }, {{$d}}.ErrValidation},
+{{- end}}
 {{- if .Ref}}
 		{"{{.JSON}} missing", func(in *{{$d}}.{{$.E.Name}}Input) { in.{{.Go}} = 0 }, {{$d}}.ErrValidation},
 		{"{{.JSON}} unknown", func(in *{{$d}}.{{$.E.Name}}Input) { in.{{.Go}} = 999 }, {{$d}}.ErrValidation},
@@ -122,4 +127,30 @@ func Test{{.E.Name}}Service_ListFilter(t *testing.T) {
 	}
 {{- end}}
 }
+{{- end}}
+{{- range .Fields}}
+{{- if eq .Type "decimal"}}
+
+// Decimals are kept exactly and stored with four places.
+func Test{{$.E.Name}}Service_{{.Go}}Decimal(t *testing.T) {
+	for in, want := range map[json.Number]json.Number{
+		"":                      "0.0000",
+		"0.1":                   "0.1000",
+		"-0":                    "0.0000",
+		"9.50000":               "9.5000",
+		"-123456789012345.1234": "-123456789012345.1234",
+	} {
+		s := New{{$.E.Name}}Service(newFake{{$.E.Name}}Repo(){{template "lookups" $}})
+		x := valid{{$.E.Name}}Input()
+		x.{{.Go}} = in
+		got, err := s.Create(context.Background(), x)
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		if got.{{.Go}} != want {
+			t.Errorf("{{.JSON}} %q stored as %q, want %q", in, got.{{.Go}}, want)
+		}
+	}
+}
+{{- end}}
 {{- end}}

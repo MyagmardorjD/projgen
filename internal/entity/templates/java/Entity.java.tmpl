@@ -1,6 +1,9 @@
 package {{.P.domain.Name}};
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+{{- if .HasDecimal}}
+import java.math.BigDecimal;
+{{- end}}
 import java.time.Instant;
 
 /** A {{.E.Name}} stored in the {{.E.Table}} table. */

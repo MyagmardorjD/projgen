@@ -505,7 +505,7 @@ async function init() {
   $('openCode').addEventListener('click', () => openDir('code'));
   $('openFolder').addEventListener('click', () => openDir('folder'));
   $('copyPath').addEventListener('click', () => navigator.clipboard.writeText($('resultDir').dataset.dir));
-  $('entityFields').append(fieldRow('name', 'string', true), fieldRow('price', 'float'));
+  $('entityFields').append(fieldRow('name', 'string', true), fieldRow('price', 'decimal'));
   $('addField').addEventListener('click', () => $('entityFields').append(fieldRow()));
   $('entityForm').addEventListener('submit', (ev) => { ev.preventDefault(); entity('/api/entity'); });
   $('entityPreviewBtn').addEventListener('click', () => entity('/api/entity/preview'));
