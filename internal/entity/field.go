@@ -30,6 +30,16 @@ var ErrConflict = errors.New("the new fields conflict with changes in the projec
 // merged into the files on disk (package merge), so edits are kept. With
 // force, conflicting files are written with conflict markers.
 func AddField(dir, name string, args []string, force bool, now time.Time) (Result, error) {
+	return addField(dir, name, args, force, now, true)
+}
+
+// PreviewField reports what AddField would create and change, and the
+// files that would conflict, without writing anything.
+func PreviewField(dir, name string, args []string, now time.Time) (Result, error) {
+	return addField(dir, name, args, false, now, false)
+}
+
+func addField(dir, name string, args []string, force bool, now time.Time, write bool) (Result, error) {
 	var res Result
 	o, err := readProject(dir)
 	if err != nil {
@@ -150,6 +160,9 @@ func AddField(dir, name string, args []string, force bool, now time.Time) (Resul
 		}
 	}
 
+	if !write {
+		return res, nil
+	}
 	if len(res.Conflicts) > 0 && !force {
 		return res, fmt.Errorf("%w: %s; commit your work and rerun with --force to write them with conflict markers",
 			ErrConflict, strings.Join(res.Conflicts, ", "))

@@ -80,9 +80,13 @@ details { margin-top: 10px; }
 details pre { font-family: var(--mono); font-size: 12px; background: var(--bg); padding: 10px; border-radius: 8px; overflow: auto; max-height: 220px; white-space: pre-wrap; }
 .hidden { display: none !important; }
 .fields { display: grid; gap: 8px; margin-bottom: 10px; }
-.fieldrow { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+.fieldrow { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+.fieldrow .target.off { visibility: hidden; }
+.fieldrow label.off { visibility: hidden; }
+.subhead { margin: 22px 0 8px; font-size: 14px; font-weight: 600; }
+.subhead:first-of-type { margin-top: 8px; }
 .fieldrow label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; white-space: nowrap; cursor: pointer; }
-@media (max-width: 560px) { .fieldrow { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 560px) { .fieldrow { grid-template-columns: 1fr 1fr; } .fieldrow .target.off, .fieldrow label.off { display: none; } }
 .filelist { font-family: var(--mono); font-size: 12.5px; line-height: 1.7; margin: 6px 0 0; padding-left: 18px; word-break: break-all; }
 </style>
 </head>
@@ -170,6 +174,39 @@ details pre { font-family: var(--mono); font-size: 12px; background: var(--bg); 
         <button type="button" id="entityPreviewBtn">Урьдчилан харах</button>
       </div>
     </form>
+
+    <div class="card" id="existingCard">
+      <h2>Байгаа төсөлд нэмэх</h2>
+      <p class="count" style="margin:-4px 0 14px">Таны засвар, entity-г хадгалж, өөрчлөлтийг файлууд руу гурван талт merge хийнэ (<code>projgen add extra</code>, <code>projgen add field</code>-тэй ижил). Эхлээд commit хийхийг зөвлөе.</p>
+      <label class="field"><span>Төслийн хавтас (project.yaml байрлах)</span><input type="text" id="projDir" spellcheck="false"></label>
+      <div class="count" id="projInfo"></div>
+
+      <h3 class="subhead">Нэмэлт</h3>
+      <div class="grid" id="addExtras"></div>
+      <div class="count hidden" id="addExtrasNone">Нэмэх нэмэлт алга, эсвэл эхлээд төслийн хавтсаа оруулна уу.</div>
+      <div class="msg warn hidden" id="extraConflict">Таны өөрчилсөн мөрүүдтэй зөрчилдөж байна.
+        <label style="display:block;margin-top:6px"><input type="checkbox" id="extraForce"> Зөрчлийн тэмдэгтэй (<code>&lt;&lt;&lt;&lt;&lt;&lt;&lt; project</code>) бичих</label>
+      </div>
+      <div id="extraMsg"></div>
+      <div class="actions" style="margin-top:12px">
+        <button type="button" class="primary" id="extraAddBtn">Нэмэлт нэмэх</button>
+        <button type="button" id="extraPreviewBtn">Урьдчилан харах</button>
+      </div>
+
+      <h3 class="subhead">Entity-д талбар нэмэх</h3>
+      <label class="field"><span>Entity-ийн нэр</span><input type="text" id="fieldEntity" placeholder="Product" spellcheck="false"></label>
+      <span class="count">Шинэ талбарууд (ALTER TABLE migration үүснэ; ref заавал биш байна)</span>
+      <div class="fields" id="newFields" style="margin-top:6px"></div>
+      <button type="button" class="small" id="addNewField">+ Талбар</button>
+      <div class="msg warn hidden" id="fieldConflict">Шинэ талбар орох мөрийг та өөрчилсөн байна.
+        <label style="display:block;margin-top:6px"><input type="checkbox" id="fieldForce"> Зөрчлийн тэмдэгтэй (<code>&lt;&lt;&lt;&lt;&lt;&lt;&lt; project</code>) бичих</label>
+      </div>
+      <div id="fieldMsg"></div>
+      <div class="actions" style="margin-top:12px">
+        <button type="button" class="primary" id="fieldAddBtn">Талбар нэмэх</button>
+        <button type="button" id="fieldPreviewBtn">Урьдчилан харах</button>
+      </div>
+    </div>
   </div>
 
   <aside>
@@ -326,7 +363,7 @@ async function createProject(ev) {
     $('resultWarn').replaceChildren(...data.warnings.map((w) => el('div', { class: 'msg warn' }, w)));
     $('resultLog').textContent = data.log || '(лог хоосон)';
     $('result').classList.remove('hidden');
-    $('entityDir').value = data.dir;
+    setProjectDir(data.dir);
     $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     preview();
   } catch (e) {
@@ -370,16 +407,47 @@ async function updateVersions() {
   }
 }
 
-function fieldRow(name = '', type = 'string', required = false) {
+// fieldRow is one field: name, type, the entity a ref refers to, and a
+// checkbox that means "required" for string/text and "optional" for ref.
+// newField rows (add field) start refs as optional, which add field requires.
+function fieldRow(name = '', type = 'string', flag = false, newField = false) {
   const types = meta.field_types.map((t) => el('option', { value: t, selected: t === type }, t));
   const remove = el('button', { type: 'button', class: 'small', title: 'Устгах', 'aria-label': 'Талбар устгах' }, '✕');
+  const select = el('select', { 'aria-label': 'Төрөл' }, ...types);
+  const target = el('input', { type: 'text', class: 'target', placeholder: 'Entity (нэрээс)', spellcheck: false, 'aria-label': 'Заах entity' });
+  const box = el('input', { type: 'checkbox', checked: flag });
+  const word = el('span', {}, 'required');
+  const label = el('label', {}, box, word);
   const row = el('div', { class: 'fieldrow' },
-    el('input', { type: 'text', value: name, placeholder: 'unit_price', spellcheck: false, 'aria-label': 'Талбарын нэр' }),
-    el('select', { 'aria-label': 'Төрөл' }, ...types),
-    el('label', {}, el('input', { type: 'checkbox', checked: required }), 'required'),
-    remove);
+    el('input', { type: 'text', class: 'name', value: name, placeholder: 'unit_price', spellcheck: false, 'aria-label': 'Талбарын нэр' }),
+    select, target, label, remove);
+  let last = select.value;
+  const sync = () => {
+    const t = select.value;
+    target.classList.toggle('off', t !== 'ref');
+    label.classList.toggle('off', !['string', 'text', 'ref'].includes(t));
+    word.textContent = t === 'ref' ? 'optional' : 'required';
+    if ((t === 'ref') !== (last === 'ref')) box.checked = t === 'ref' && newField;
+    last = t;
+  };
+  select.addEventListener('change', sync);
+  sync();
   remove.addEventListener('click', () => row.remove());
   return row;
+}
+
+function fieldsOf(container) {
+  return [...container.children].map((r) => {
+    const type = r.querySelector('select').value;
+    const box = r.querySelector('input[type=checkbox]').checked;
+    return {
+      name: r.querySelector('input.name').value.trim(),
+      type,
+      target: type === 'ref' ? r.querySelector('input.target').value.trim() : '',
+      required: type !== 'ref' && box,
+      optional: type === 'ref' && box,
+    };
+  }).filter((f) => f.name !== '');
 }
 
 function entityPayload() {
@@ -387,11 +455,7 @@ function entityPayload() {
     dir: $('entityDir').value.trim(),
     name: $('entityName').value.trim(),
     force: $('entityForce').checked,
-    fields: [...$('entityFields').children].map((r) => ({
-      name: r.querySelector('input[type=text]').value.trim(),
-      type: r.querySelector('select').value,
-      required: r.querySelector('input[type=checkbox]').checked,
-    })).filter((f) => f.name !== ''),
+    fields: fieldsOf($('entityFields')),
   };
 }
 
@@ -411,7 +475,7 @@ async function entity(path) {
       return;
     }
     const added = path === '/api/entity';
-    const next = data.java ? './mvnw verify' : 'go test ./...';
+    const next = data.next;
     const box = el('div', { class: 'msg ok' },
       el('div', {}, added ? 'Нэмэгдлээ. Дараа нь: ' + next : 'Дараах файлууд үүснэ:'),
       ...fileList(added ? 'Үүссэн' : 'Үүсэх', data.created),
@@ -451,6 +515,84 @@ function renderPresets(selected) {
   sel.replaceChildren(el('option', { value: '' }, '— Өөрөө сонгох —'),
     ...(meta.presets || []).map((p) => el('option', { value: p.name }, `${p.name} (${sourceLabel[p.source] || p.source})`)));
   sel.value = selected || '';
+}
+
+// Shows what add field / add extra created, changed or would change.
+function mergeResult(data, added) {
+  const box = el('div', { class: 'msg ok' },
+    el('div', {}, added ? 'Нэмэгдлээ. Дараа нь: ' + data.next : 'Дараах өөрчлөлт орно:'),
+    ...fileList(added ? 'Үүссэн' : 'Үүсэх', data.created),
+    ...fileList(added ? 'Шинэчилсэн' : 'Шинэчлэх', data.modified));
+  const out = [box];
+  if (data.conflicts.length) out.push(el('div', { class: 'msg warn' }, ...fileList('Зөрчилтэй (гараар merge хийнэ)', data.conflicts)));
+  if (data.manual.length) out.push(el('div', { class: 'msg warn' }, 'Гараар хийх:', el('pre', {}, data.manual.join('\n'))));
+  for (const n of data.notes) out.push(el('div', { class: 'msg warn' }, n));
+  if (added && data.auto_migrate) out.push(el('div', { class: 'msg ok' }, 'Migration дараагийн асалтад автоматаар ажиллана.'));
+  return out;
+}
+
+async function merge(kind, path, body, btnIds, forceId) {
+  const btns = btnIds.map($);
+  btns.forEach((b) => { b.disabled = true; });
+  const msg = $(kind + 'Msg');
+  try {
+    const res = await api(path, body);
+    const data = await res.json();
+    const added = !path.endsWith('/preview');
+    $(kind + 'Conflict').classList.toggle('hidden', res.status !== 409 && !(data.conflicts || []).length && !$(forceId).checked);
+    if (!res.ok && res.status !== 409) {
+      msg.replaceChildren(el('div', { class: 'msg err' }, el('ul', {}, ...data.errors.map((e) => el('li', {}, e)))));
+      return;
+    }
+    const out = mergeResult(data, added && (res.ok || $(forceId).checked));
+    if (res.status === 409) out.unshift(el('div', { class: 'msg err' }, data.errors.join(' ')));
+    msg.replaceChildren(...out);
+    if (added && kind === 'extra' && (res.ok || $(forceId).checked)) loadProject();
+  } catch (e) {
+    msg.replaceChildren(el('div', { class: 'msg err' }, String(e)));
+  } finally {
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
+function extraRequest(path) {
+  const extras = [...document.querySelectorAll('input[name="addExtras"]:checked')].map((n) => n.value);
+  return merge('extra', path, { dir: $('projDir').value.trim(), extras, force: $('extraForce').checked },
+    ['extraAddBtn', 'extraPreviewBtn'], 'extraForce');
+}
+
+function fieldRequest(path) {
+  return merge('field', path, { dir: $('projDir').value.trim(), entity: $('fieldEntity').value.trim(),
+    fields: fieldsOf($('newFields')), force: $('fieldForce').checked }, ['fieldAddBtn', 'fieldPreviewBtn'], 'fieldForce');
+}
+
+// loadProject reads the project in the folder and lists the extras it can add.
+let projTimer = null;
+async function loadProject() {
+  const dir = $('projDir').value.trim();
+  const list = $('addExtras');
+  if (!dir) { list.replaceChildren(); $('projInfo').textContent = ''; $('addExtrasNone').classList.remove('hidden'); return; }
+  const res = await api('/api/project', { dir });
+  const data = await res.json();
+  if (!res.ok) {
+    list.replaceChildren();
+    $('projInfo').textContent = data.errors.join(' ');
+    $('addExtrasNone').classList.remove('hidden');
+    return;
+  }
+  const o = data.options;
+  const build = o.language === 'java' ? ' (' + (o.build || 'maven') + ')' : '';
+  $('projInfo').textContent = `${o.name}: ${o.language}${build}, ${o.framework}, ${o.architecture}, ${o.database}` +
+    (o.extras && o.extras.length ? '; нэмэлтүүд: ' + o.extras.join(', ') : '');
+  const addable = new Set(data.addable_extras);
+  choices(list, 'addExtras', meta.extras.filter((c) => addable.has(c.value)), 'checkbox');
+  $('addExtrasNone').classList.toggle('hidden', addable.size > 0);
+}
+
+function setProjectDir(dir) {
+  $('entityDir').value = dir;
+  $('projDir').value = dir;
+  loadProject();
 }
 
 function check(name, value) {
@@ -535,6 +677,15 @@ async function init() {
   $('addField').addEventListener('click', () => $('entityFields').append(fieldRow()));
   $('entityForm').addEventListener('submit', (ev) => { ev.preventDefault(); entity('/api/entity'); });
   $('entityPreviewBtn').addEventListener('click', () => entity('/api/entity/preview'));
+  $('newFields').append(fieldRow('sku', 'string', false, true));
+  $('addNewField').addEventListener('click', () => $('newFields').append(fieldRow('', 'string', false, true)));
+  $('extraAddBtn').addEventListener('click', () => extraRequest('/api/extra'));
+  $('extraPreviewBtn').addEventListener('click', () => extraRequest('/api/extra/preview'));
+  $('fieldAddBtn').addEventListener('click', () => fieldRequest('/api/field'));
+  $('fieldPreviewBtn').addEventListener('click', () => fieldRequest('/api/field/preview'));
+  $('projDir').addEventListener('input', () => { clearTimeout(projTimer); projTimer = setTimeout(loadProject, 400); });
+  $('entityDir').addEventListener('change', () => { if (!$('projDir').value.trim()) setProjectDir($('entityDir').value.trim()); });
+  loadProject();
   preview();
 }
 
