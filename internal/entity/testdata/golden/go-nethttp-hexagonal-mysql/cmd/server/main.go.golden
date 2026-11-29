@@ -1,0 +1,81 @@
+// Command server starts the shop HTTP API.
+package main
+
+import (
+	"context"
+	dbadapter "github.com/MyagmardorjD/shop/internal/adapters/db"
+	httpadapter "github.com/MyagmardorjD/shop/internal/adapters/http"
+	"github.com/MyagmardorjD/shop/internal/adapters/payment"
+	"github.com/MyagmardorjD/shop/internal/config"
+	services "github.com/MyagmardorjD/shop/internal/core/services"
+	"github.com/MyagmardorjD/shop/pkg/logger"
+	"os"
+	"os/signal"
+	"syscall"
+)
+
+func main() {
+	if err := run(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		logger.System(logger.New("shop", "unknown", "INFO")).Error("config load failed", "error", err)
+		return err
+	}
+	log := logger.New(cfg.ServiceName, cfg.Env, cfg.LogLevel)
+	sys := logger.System(log)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	deps := httpadapter.Deps{
+		Greeter: services.NewGreeter(),
+		Logger:  log,
+	}
+
+	if cfg.MigrateOnStart {
+		if err := dbadapter.Migrate(cfg.DatabaseURL); err != nil {
+			sys.Error("database migration failed", "error", err)
+			return err
+		}
+		sys.Info("database migrated")
+	}
+
+	conn, err := dbadapter.Open(cfg.DatabaseURL)
+	if err != nil {
+		sys.Error("database open failed", "error", err)
+		return err
+	}
+	defer conn.Close()
+	deps.Health = conn
+
+	qpayClient := payment.NewQPay(cfg.QPay)
+
+	bonumClient, err := payment.NewBonum(cfg.Bonum)
+	if err != nil {
+		sys.Error("bonum setup failed", "error", err)
+		return err
+	}
+	defer bonumClient.Close()
+
+	golomtClients := payment.NewGolomt(cfg.Golomt)
+	sys.Info("golomt configured", "ecommerce", golomtClients.Ecommerce != nil, "socialpay", golomtClients.SocialPay != nil)
+	// Pass the payment clients to the services that take payments.
+	_ = qpayClient
+
+	deps.Products = services.NewProductService(dbadapter.NewProductRepository(conn))
+	deps.OrderItems = services.NewOrderItemService(dbadapter.NewOrderItemRepository(conn), deps.Products, deps.Products)
+	// projgen:wire (projgen add entity inserts wiring here)
+
+	sys.Info("server starting", "port", cfg.Port)
+	if err := httpadapter.Serve(ctx, ":"+cfg.Port, deps); err != nil {
+		sys.Error("server stopped with error", "error", err)
+		return err
+	}
+	sys.Info("server stopped")
+	return nil
+}

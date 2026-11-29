@@ -1,0 +1,17 @@
+name: shop
+module: github.com/MyagmardorjD/shop
+language: go
+framework: gin
+architecture: clean
+database: postgresql
+extras:
+    - docker
+    - docker-compose
+    - github-actions
+    - gitlab-ci
+    - swagger
+    - migrations
+    - auth
+    - observability
+    - redis
+    - sonarqube

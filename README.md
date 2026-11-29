@@ -284,6 +284,7 @@ projgen new --offline   # шалгахгүй, хадгалсан хувилба�
 1. `internal/options/options.go` дахь `Frameworks`-д нэмнэ.
 2. `internal/generator/templates/http/<нэр>.go.tmpl` бичнэ (`Deps`, `NewRouter`, `Serve`).
 3. Шаардлагатай бол `router_test.go.tmpl`-ийн `do` туслахыг өргөтгөнө.
+4. `internal/entity/golden_test.go`-ийн `goldenCases`-д шинэ framework-тэй хослол нэмээд snapshot-оо үүсгэнэ (доорхыг үз).
 
 ## Тест
 
@@ -291,6 +292,17 @@ projgen new --offline   # шалгахгүй, хадгалсан хувилба�
 go test ./...                          # хурдан тестүүд
 PROJGEN_E2E=1 go test ./internal/generator -run BuildAndTest -timeout 30m
 ```
+
+### Snapshot (golden) тест
+
+`go test ./...` нь 6 хослолын (4 framework, 3 бүтэц, 3 DB, Go болон Java, бүх нэмэлт) төслийг үүсгэж, `Product`, `order_item` entity нэмээд файл бүрийг `internal/entity/testdata/golden/`-д хадгалсантай харьцуулна. Template өөрчлөгдвөл аль файлын аль мөр өөрчлөгдсөнийг шууд харуулна. Санаатай өөрчлөлт бол snapshot-оо шинэчлээд diff-ийг шалгаж commit хийнэ:
+
+```bash
+go test ./internal/entity -run Golden -update
+git diff internal/entity/testdata
+```
+
+Snapshot-ууд технологийн хувилбараас хамаардаггүй (хувилбаруудыг `v0.0.0-golden` г.м. орлуулдаг), тиймээс `projgen update` эсвэл Dependabot тэдгээрийг өөрчлөхгүй. Migration-ий огноог дарааллын дугаараар (`00000000000001_init.up.sql`) солино. Файл бүр `.golden` төгсгөлтэй тул доторх `.gitignore`, `go.mod`, `pom.xml` зэрэгт git болон бусад хэрэгсэл хамаарахгүй.
 
 Сүүлийнх нь 36 хослол бүрийг үүсгээд `go mod tidy`, `go vet`, `go test` ажиллуулна (интернэт хэрэгтэй). `PROJGEN_E2E_LATEST=1` нэмбэл binary-д суулгасан биш, албан ёсны эх сурвалжийн хамгийн сүүлийн хувилбаруудаар шалгана.
 

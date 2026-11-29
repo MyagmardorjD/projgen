@@ -1,0 +1,51 @@
+package httpadapter
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/MyagmardorjD/shop/internal/core/domain"
+	"github.com/MyagmardorjD/shop/pkg/logger"
+)
+
+// Shared by every entity handler. Generated once by projgen add entity.
+
+const maxBodyBytes = 1 << 20
+
+// entityError writes the response for a service error. Unexpected errors are
+// logged once, here at the boundary, and hidden from the client.
+func entityError(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	case errors.Is(err, domain.ErrValidation):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+	case errors.Is(err, domain.ErrConflict):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+	default:
+		logger.FromContext(r.Context(), log).Error("request failed", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+	}
+}
+
+// decodeBody reads a JSON request body of at most maxBodyBytes.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
+	return json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(v)
+}
+
+// pathID parses a positive record id from the URL.
+func pathID(s string) (int64, bool) {
+	id, err := strconv.ParseInt(s, 10, 64)
+	return id, err == nil && id > 0
+}
+
+// pageParams reads ?limit= and ?offset=; bad values become 0 and the
+// service applies its defaults.
+func pageParams(limit, offset string) (int, int) {
+	l, _ := strconv.Atoi(limit)
+	o, _ := strconv.Atoi(offset)
+	return l, o
+}

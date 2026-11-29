@@ -1,0 +1,29 @@
+.PHONY: run build test cover vet tidy token up down
+
+run:
+	go run ./cmd/server
+
+build:
+	go build -o bin/shop ./cmd/server
+
+test:
+	go test ./...
+
+cover:
+	go test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out
+
+vet:
+	gofmt -l . && go vet ./...
+
+tidy:
+	go mod tidy
+
+# A development token signed with JWT_SECRET: make token SUB=alice
+token:
+	@go run ./cmd/token -sub $(or $(SUB),dev-user)
+
+up:
+	docker compose up --build
+
+down:
+	docker compose down

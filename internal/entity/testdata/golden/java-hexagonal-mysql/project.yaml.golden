@@ -1,0 +1,7 @@
+name: shop
+module: com.techpartners.shop
+language: java
+framework: spring-boot
+architecture: hexagonal
+database: mysql
+extras: []

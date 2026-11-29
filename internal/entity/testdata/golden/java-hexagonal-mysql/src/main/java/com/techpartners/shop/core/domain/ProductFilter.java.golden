@@ -1,0 +1,5 @@
+package com.techpartners.shop.core.domain;
+
+/** Narrows a list of products. A field that is 0 matches every record. */
+public record ProductFilter(long parentID) {
+}

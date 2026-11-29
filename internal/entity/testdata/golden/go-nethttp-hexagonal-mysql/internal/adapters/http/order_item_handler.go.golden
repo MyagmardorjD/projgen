@@ -1,0 +1,116 @@
+package httpadapter
+
+import (
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/MyagmardorjD/shop/internal/core/domain"
+	services "github.com/MyagmardorjD/shop/internal/core/services"
+)
+
+// registerOrderItemRoutes adds the order_items CRUD routes to mux under prefix.
+func registerOrderItemRoutes(mux *http.ServeMux, prefix string, s *services.OrderItemService, log *slog.Logger) {
+	if s == nil {
+		return
+	}
+	h := orderItemHandler{s: s, log: log}
+	mux.HandleFunc("POST "+prefix+"/order-items", h.create)
+	mux.HandleFunc("GET "+prefix+"/order-items", h.list)
+	mux.HandleFunc("GET "+prefix+"/order-items/{id}", h.get)
+	mux.HandleFunc("PUT "+prefix+"/order-items/{id}", h.update)
+	mux.HandleFunc("DELETE "+prefix+"/order-items/{id}", h.delete)
+}
+
+type orderItemHandler struct {
+	s   *services.OrderItemService
+	log *slog.Logger
+}
+
+func (h orderItemHandler) create(w http.ResponseWriter, r *http.Request) {
+	var in domain.OrderItemInput
+	if err := decodeBody(w, r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	x, err := h.s.Create(r.Context(), in)
+	if err != nil {
+		entityError(w, r, h.log, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, x)
+}
+
+func (h orderItemHandler) list(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, offset := pageParams(q.Get("limit"), q.Get("offset"))
+	var f domain.OrderItemFilter
+	if v := q.Get("product_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid product_id"})
+			return
+		}
+		f.ProductID = id
+	}
+	if v := q.Get("bundle_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid bundle_id"})
+			return
+		}
+		f.BundleID = id
+	}
+	items, err := h.s.List(r.Context(), f, limit, offset)
+	if err != nil {
+		entityError(w, r, h.log, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (h orderItemHandler) get(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r.PathValue("id"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
+		return
+	}
+	x, err := h.s.Get(r.Context(), id)
+	if err != nil {
+		entityError(w, r, h.log, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, x)
+}
+
+func (h orderItemHandler) update(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r.PathValue("id"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
+		return
+	}
+	var in domain.OrderItemInput
+	if err := decodeBody(w, r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	x, err := h.s.Update(r.Context(), id, in)
+	if err != nil {
+		entityError(w, r, h.log, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, x)
+}
+
+func (h orderItemHandler) delete(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r.PathValue("id"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
+		return
+	}
+	if err := h.s.Delete(r.Context(), id); err != nil {
+		entityError(w, r, h.log, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

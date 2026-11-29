@@ -1,0 +1,108 @@
+package httpadapter
+
+import (
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/MyagmardorjD/shop/internal/core/domain"
+	services "github.com/MyagmardorjD/shop/internal/core/services"
+)
+
+// registerProductRoutes adds the products CRUD routes to mux under prefix.
+func registerProductRoutes(mux *http.ServeMux, prefix string, s *services.ProductService, log *slog.Logger) {
+	if s == nil {
+		return
+	}
+	h := productHandler{s: s, log: log}
+	mux.HandleFunc("POST "+prefix+"/products", h.create)
+	mux.HandleFunc("GET "+prefix+"/products", h.list)
+	mux.HandleFunc("GET "+prefix+"/products/{id}", h.get)
+	mux.HandleFunc("PUT "+prefix+"/products/{id}", h.update)
+	mux.HandleFunc("DELETE "+prefix+"/products/{id}", h.delete)
+}
+
+type productHandler struct {
+	s   *services.ProductService
+	log *slog.Logger
+}
+
+func (h productHandler) create(w http.ResponseWriter, r *http.Request) {
+	var in domain.ProductInput
+	if err := decodeBody(w, r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	x, err := h.s.Create(r.Context(), in)
+	if err != nil {
+		entityError(w, r, h.log, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, x)
+}
+
+func (h productHandler) list(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, offset := pageParams(q.Get("limit"), q.Get("offset"))
+	var f domain.ProductFilter
+	if v := q.Get("parent_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid parent_id"})
+			return
+		}
+		f.ParentID = id
+	}
+	items, err := h.s.List(r.Context(), f, limit, offset)
+	if err != nil {
+		entityError(w, r, h.log, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (h productHandler) get(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r.PathValue("id"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
+		return
+	}
+	x, err := h.s.Get(r.Context(), id)
+	if err != nil {
+		entityError(w, r, h.log, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, x)
+}
+
+func (h productHandler) update(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r.PathValue("id"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
+		return
+	}
+	var in domain.ProductInput
+	if err := decodeBody(w, r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	x, err := h.s.Update(r.Context(), id, in)
+	if err != nil {
+		entityError(w, r, h.log, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, x)
+}
+
+func (h productHandler) delete(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r.PathValue("id"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid id"})
+		return
+	}
+	if err := h.s.Delete(r.Context(), id); err != nil {
+		entityError(w, r, h.log, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

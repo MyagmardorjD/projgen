@@ -1,0 +1,257 @@
+package services
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/MyagmardorjD/shop/internal/core/domain"
+)
+
+// fakeProductRepo is an in-memory domain.ProductRepository for tests.
+type fakeProductRepo struct {
+	mu         sync.Mutex
+	items      map[int64]domain.Product
+	next       int64
+	lastLimit  int
+	lastOffset int
+}
+
+func newFakeProductRepo() *fakeProductRepo {
+	return &fakeProductRepo{items: map[int64]domain.Product{}}
+}
+
+func (f *fakeProductRepo) Create(_ context.Context, in domain.ProductInput) (domain.Product, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.next++
+	now := time.Now().UTC()
+	x := domain.Product{ID: f.next, CreatedAt: now, UpdatedAt: now, Name: in.Name, Description: in.Description, Price: in.Price, UnitPrice: in.UnitPrice, Stock: in.Stock, Weight: in.Weight, Active: in.Active, ReleasedAt: in.ReleasedAt, ParentID: in.ParentID}
+	f.items[x.ID] = x
+	return x, nil
+}
+
+func (f *fakeProductRepo) Get(_ context.Context, id int64) (domain.Product, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x, ok := f.items[id]
+	if !ok {
+		return domain.Product{}, domain.ErrNotFound
+	}
+	return x, nil
+}
+
+func (f *fakeProductRepo) List(_ context.Context, filter domain.ProductFilter, limit, offset int) ([]domain.Product, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastLimit, f.lastOffset = limit, offset
+	out := []domain.Product{}
+	for id := int64(1); id <= f.next; id++ {
+		x, ok := f.items[id]
+		if !ok || filter.ParentID > 0 && (x.ParentID == nil || *x.ParentID != filter.ParentID) {
+			continue
+		}
+		out = append(out, x)
+	}
+	if offset >= len(out) {
+		return []domain.Product{}, nil
+	}
+	out = out[offset:]
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeProductRepo) Update(_ context.Context, id int64, in domain.ProductInput) (domain.Product, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x, ok := f.items[id]
+	if !ok {
+		return domain.Product{}, domain.ErrNotFound
+	}
+	x.Name = in.Name
+	x.Description = in.Description
+	x.Price = in.Price
+	x.UnitPrice = in.UnitPrice
+	x.Stock = in.Stock
+	x.Weight = in.Weight
+	x.Active = in.Active
+	x.ReleasedAt = in.ReleasedAt
+	x.ParentID = in.ParentID
+	x.UpdatedAt = time.Now().UTC()
+	f.items[id] = x
+	return x, nil
+}
+
+func (f *fakeProductRepo) Delete(_ context.Context, id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.items[id]; !ok {
+		return domain.ErrNotFound
+	}
+	delete(f.items, id)
+	return nil
+}
+
+// refProductID returns a pointer for an optional ref field.
+func refProductID(id int64) *int64 { return &id }
+
+func validProductInput() domain.ProductInput {
+	return domain.ProductInput{
+		Name:        "sample",
+		Description: "sample text",
+		Price:       9.5,
+		UnitPrice:   "9.5000",
+		Stock:       1,
+		Weight:      1,
+		Active:      true,
+		ReleasedAt:  time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC),
+		ParentID:    nil,
+	}
+}
+
+func TestProductService_Create(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*domain.ProductInput)
+		wantErr error
+	}{
+		{"valid", func(*domain.ProductInput) {}, nil},
+		{"name blank", func(in *domain.ProductInput) { in.Name = "  " }, domain.ErrValidation},
+		{"unit_price too precise", func(in *domain.ProductInput) { in.UnitPrice = "0.00001" }, domain.ErrValidation},
+		{"unit_price too large", func(in *domain.ProductInput) { in.UnitPrice = "1234567890123456" }, domain.ErrValidation},
+		{"unit_price exponent", func(in *domain.ProductInput) { in.UnitPrice = "1e3" }, domain.ErrValidation},
+		{"parent_id null", func(in *domain.ProductInput) { in.ParentID = nil }, nil},
+		{"parent_id zero", func(in *domain.ProductInput) { in.ParentID = refProductID(0) }, domain.ErrValidation},
+		{"parent_id unknown", func(in *domain.ProductInput) { in.ParentID = refProductID(999) }, domain.ErrValidation},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewProductService(newFakeProductRepo())
+			in := validProductInput()
+			tt.mutate(&in)
+			got, err := s.Create(context.Background(), in)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == nil && got.ID == 0 {
+				t.Error("expected an ID")
+			}
+		})
+	}
+}
+
+func TestProductService_GetUpdateDelete(t *testing.T) {
+	ctx := context.Background()
+	s := NewProductService(newFakeProductRepo())
+	created, err := s.Create(ctx, validProductInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.Get(ctx, created.ID); err != nil {
+		t.Errorf("get: %v", err)
+	}
+	for _, id := range []int64{0, -1, 999} {
+		if _, err := s.Get(ctx, id); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("get %d: err = %v, want ErrNotFound", id, err)
+		}
+	}
+	if _, err := s.Update(ctx, created.ID, validProductInput()); err != nil {
+		t.Errorf("update: %v", err)
+	}
+	if _, err := s.Update(ctx, 999, validProductInput()); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("update missing: err = %v, want ErrNotFound", err)
+	}
+	if err := s.Delete(ctx, created.ID); err != nil {
+		t.Errorf("delete: %v", err)
+	}
+	if err := s.Delete(ctx, created.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("delete twice: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestProductService_ListPaging(t *testing.T) {
+	tests := []struct {
+		limit, offset         int
+		wantLimit, wantOffset int
+	}{
+		{0, 0, 20, 0},
+		{-5, -1, 20, 0},
+		{10, 5, 10, 5},
+		{500, 0, 100, 0},
+	}
+	for _, tt := range tests {
+		repo := newFakeProductRepo()
+		if _, err := NewProductService(repo).List(context.Background(), domain.ProductFilter{}, tt.limit, tt.offset); err != nil {
+			t.Fatal(err)
+		}
+		if repo.lastLimit != tt.wantLimit || repo.lastOffset != tt.wantOffset {
+			t.Errorf("List(%d, %d) asked repo for (%d, %d), want (%d, %d)",
+				tt.limit, tt.offset, repo.lastLimit, repo.lastOffset, tt.wantLimit, tt.wantOffset)
+		}
+	}
+}
+
+func TestProductService_ListFilter(t *testing.T) {
+	ctx := context.Background()
+	s := NewProductService(newFakeProductRepo())
+	if _, err := s.Create(ctx, validProductInput()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Decimals are kept exactly and stored with four places.
+func TestProductService_UnitPriceDecimal(t *testing.T) {
+	for in, want := range map[json.Number]json.Number{
+		"":                      "0.0000",
+		"0.1":                   "0.1000",
+		"-0":                    "0.0000",
+		"9.50000":               "9.5000",
+		"-123456789012345.1234": "-123456789012345.1234",
+	} {
+		s := NewProductService(newFakeProductRepo())
+		x := validProductInput()
+		x.UnitPrice = in
+		got, err := s.Create(context.Background(), x)
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		if got.UnitPrice != want {
+			t.Errorf("unit_price %q stored as %q, want %q", in, got.UnitPrice, want)
+		}
+	}
+}
+
+// A product may have a parent, but never become its own ancestor.
+func TestProductService_Parent(t *testing.T) {
+	ctx := context.Background()
+	s := NewProductService(newFakeProductRepo())
+	root, err := s.Create(ctx, validProductInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := validProductInput()
+	in.ParentID = &root.ID
+	child, err := s.Create(ctx, in)
+	if err != nil {
+		t.Fatalf("create child: %v", err)
+	}
+	if got, _ := s.List(ctx, domain.ProductFilter{ParentID: root.ID}, 0, 0); len(got) != 1 || got[0].ID != child.ID {
+		t.Errorf("children of root = %v, want the child", got)
+	}
+	for name, parent := range map[string]int64{"itself": root.ID, "its child": child.ID} {
+		in := validProductInput()
+		in.ParentID = &parent
+		if _, err := s.Update(ctx, root.ID, in); !errors.Is(err, domain.ErrValidation) {
+			t.Errorf("parent = %s: err = %v, want ErrValidation", name, err)
+		}
+	}
+	if _, err := s.Update(ctx, child.ID, validProductInput()); err != nil {
+		t.Errorf("clear parent: %v", err)
+	}
+}

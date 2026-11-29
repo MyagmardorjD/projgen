@@ -1,0 +1,41 @@
+package com.techpartners.shop.domain;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import java.util.ArrayList;
+import java.util.List;
+
+/** The fields a client sets when creating or updating a OrderItem. */
+public record OrderItemInput(
+        @JsonProperty("quantity") Integer quantity,
+        @JsonProperty("note") String note,
+        @JsonProperty("product_id") Long productID,
+        @JsonProperty("bundle_id") Long bundleID) {
+
+    /** Fields the client left out get their zero value. */
+    public OrderItemInput {
+        if (quantity == null) {
+            quantity = 0;
+        }
+        if (note == null) {
+            note = "";
+        }
+        if (productID == null) {
+            productID = 0L;
+        }
+    }
+
+    /** Returns every broken rule; empty when the input is valid. */
+    public List<String> problems() {
+        List<String> problems = new ArrayList<>();
+        if (note.codePointCount(0, note.length()) > 255) {
+            problems.add("note must be at most 255 characters");
+        }
+        if (productID <= 0) {
+            problems.add("product_id is required");
+        }
+        if (bundleID != null && bundleID <= 0) {
+            problems.add("bundle_id must be a positive id or null");
+        }
+        return problems;
+    }
+}

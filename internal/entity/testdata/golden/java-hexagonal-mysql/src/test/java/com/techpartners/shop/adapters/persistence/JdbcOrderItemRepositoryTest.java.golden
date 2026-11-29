@@ -1,0 +1,117 @@
+package com.techpartners.shop.adapters.persistence;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.techpartners.shop.core.domain.NotFoundException;
+import com.techpartners.shop.core.domain.OrderItem;
+import com.techpartners.shop.core.domain.OrderItemFilter;
+import com.techpartners.shop.core.domain.OrderItemInput;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Objects;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+
+/**
+ * Runs the repository against TEST_DATABASE_URL (a JDBC URL, with
+ * TEST_DATABASE_USER and TEST_DATABASE_PASSWORD). Use a throwaway database:
+ * the order_items table is recreated from its migration. Skipped when the variable is not set.
+ */
+@EnabledIfEnvironmentVariable(named = "TEST_DATABASE_URL", matches = ".+")
+class JdbcOrderItemRepositoryTest {
+
+    private JdbcOrderItemRepository repo;
+    private JdbcClient jdbc;
+    private long productsID;
+
+    @BeforeEach
+    void setUp() throws IOException {
+        DataSource ds = new DriverManagerDataSource(System.getenv("TEST_DATABASE_URL"),
+                Objects.requireNonNullElse(System.getenv("TEST_DATABASE_USER"), ""),
+                Objects.requireNonNullElse(System.getenv("TEST_DATABASE_PASSWORD"), ""));
+        jdbc = JdbcClient.create(ds);
+        jdbc.sql("DROP TABLE IF EXISTS order_items").update();
+        createIfMissing(ds, jdbc, "products");
+        runScript(ds, "order_items");
+        productsID = insertParent("INSERT INTO products (name, description, price, unit_price, stock, weight, active, released_at) VALUES ('sample', 'sample', 9.5, 9.5, 1, 1, TRUE, '2026-01-02 15:04:05')");
+        repo = new JdbcOrderItemRepository(jdbc);
+    }
+
+    /** Runs the newest migration script that creates table. */
+    private static void runScript(DataSource ds, String table) throws IOException {
+        Resource[] scripts = new PathMatchingResourcePatternResolver()
+                .getResources("classpath:db/migration/V*__create_" + table + ".sql");
+        Resource latest = Arrays.stream(scripts)
+                .max(Comparator.comparing(Resource::getFilename))
+                .orElseThrow(() -> new IllegalStateException("no migration for " + table));
+        new ResourceDatabasePopulator(latest).execute(ds);
+    }
+
+    /** Creates a table the order_items table refers to, unless an earlier test did. */
+    private static void createIfMissing(DataSource ds, JdbcClient jdbc, String table) throws IOException {
+        try {
+            jdbc.sql("SELECT 1 FROM " + table + " WHERE 1 = 0").query().listOfRows();
+        } catch (DataAccessException e) {
+            runScript(ds, table);
+        }
+    }
+
+    /** Stores a row a ref field can point at and returns its id. */
+    private long insertParent(String sql, Object... args) {
+        KeyHolder keys = new GeneratedKeyHolder();
+        jdbc.sql(sql).params(args).update(keys, "id");
+        return Objects.requireNonNull(keys.getKey()).longValue();
+    }
+
+    /** Leaves no order_items behind, so the tests of the tables it refers to can empty or drop theirs. */
+    @AfterEach
+    void tearDown() {
+        jdbc.sql("DROP TABLE IF EXISTS order_items").update();
+    }
+
+    private OrderItemInput sample() {
+        return new OrderItemInput(1, "sample", productsID, productsID);
+    }
+
+    @Test
+    void crud() {
+        OrderItem created = repo.create(sample());
+        assertThat(created.id()).isPositive();
+        assertThat(created.quantity()).isEqualTo(1);
+        assertThat(created.note()).isEqualTo("sample");
+        assertThat(created.productID()).isEqualTo(productsID);
+        assertThat(created.bundleID()).isEqualTo(productsID);
+        assertThat(repo.get(created.id())).isEqualTo(created);
+        assertThat(repo.list(new OrderItemFilter(0, 0), 10, 0)).extracting(OrderItem::id).contains(created.id());
+        assertThat(repo.list(new OrderItemFilter(productsID, 0), 10, 0))
+                .extracting(OrderItem::id).containsExactly(created.id());
+        assertThat(repo.list(new OrderItemFilter(productsID + 1000, 0), 10, 0)).isEmpty();
+        assertThatThrownBy(() -> new JdbcProductRepository(jdbc).delete(productsID))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(repo.list(new OrderItemFilter(0, productsID), 10, 0))
+                .extracting(OrderItem::id).containsExactly(created.id());
+        assertThat(repo.list(new OrderItemFilter(0, productsID + 1000), 10, 0)).isEmpty();
+
+        OrderItem updated = repo.update(created.id(), sample());
+        assertThat(updated.createdAt()).isEqualTo(created.createdAt());
+
+        repo.delete(created.id());
+        assertThatThrownBy(() -> repo.get(created.id())).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> repo.update(created.id(), sample())).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> repo.delete(created.id())).isInstanceOf(NotFoundException.class);
+    }
+}

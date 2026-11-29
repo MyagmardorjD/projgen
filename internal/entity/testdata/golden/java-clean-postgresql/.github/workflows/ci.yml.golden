@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # The SonarQube step is skipped until the SONAR_TOKEN secret is set (e.g. on forks).
+      HAS_SONAR_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v0
+        with:
+          fetch-depth: 0 # full history for SonarQube blame and new-code detection
+      - uses: actions/setup-java@v0
+        with:
+          distribution: temurin
+          java-version: "0-golden"
+          cache: maven
+      - name: Build and test
+        run: ./mvnw -B verify
+      - name: SonarQube scan
+        if: env.HAS_SONAR_TOKEN == 'true'
+        run: ./mvnw -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || secrets.SONAR_HOST_URL }}

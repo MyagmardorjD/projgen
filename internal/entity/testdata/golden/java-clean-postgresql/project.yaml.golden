@@ -1,0 +1,17 @@
+name: shop
+module: com.techpartners.shop
+language: java
+framework: spring-boot
+architecture: clean
+database: postgresql
+extras:
+    - docker
+    - docker-compose
+    - github-actions
+    - gitlab-ci
+    - swagger
+    - migrations
+    - auth
+    - observability
+    - redis
+    - sonarqube

@@ -1,0 +1,12 @@
+name: shop
+module: github.com/MyagmardorjD/shop
+language: go
+framework: nethttp
+architecture: hexagonal
+database: mysql
+extras:
+    - migrations
+    - tp-logger
+    - qpay
+    - bonum
+    - golomt

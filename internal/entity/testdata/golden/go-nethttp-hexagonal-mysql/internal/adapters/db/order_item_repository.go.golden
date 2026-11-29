@@ -1,0 +1,128 @@
+package dbadapter
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/MyagmardorjD/shop/internal/core/domain"
+)
+
+// OrderItemRepository stores OrderItem records in mysql.
+type OrderItemRepository struct {
+	db *sql.DB
+}
+
+func NewOrderItemRepository(db *sql.DB) *OrderItemRepository {
+	return &OrderItemRepository{db: db}
+}
+
+const orderItemColumns = "id, quantity, note, product_id, bundle_id, created_at, updated_at"
+
+func scanOrderItem(row interface{ Scan(...any) error }) (domain.OrderItem, error) {
+	var x domain.OrderItem
+	err := row.Scan(&x.ID, &x.Quantity, &x.Note, &x.ProductID, &x.BundleID, &x.CreatedAt, &x.UpdatedAt)
+	return x, err
+}
+
+func (r *OrderItemRepository) Create(ctx context.Context, in domain.OrderItemInput) (domain.OrderItem, error) {
+	res, err := r.db.ExecContext(ctx,
+		"INSERT INTO order_items (quantity, note, product_id, bundle_id) VALUES (?, ?, ?, ?)",
+		in.Quantity, in.Note, in.ProductID, in.BundleID)
+	if isForeignKeyViolation(err) {
+		// The service checked the ids, but a referred record was deleted since.
+		return domain.OrderItem{}, fmt.Errorf("%w: a referred record no longer exists", domain.ErrValidation)
+	}
+	if err != nil {
+		return domain.OrderItem{}, fmt.Errorf("insert order_item: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return domain.OrderItem{}, fmt.Errorf("insert order_item: %w", err)
+	}
+	return r.Get(ctx, id)
+}
+
+func (r *OrderItemRepository) Get(ctx context.Context, id int64) (domain.OrderItem, error) {
+	x, err := scanOrderItem(r.db.QueryRowContext(ctx,
+		"SELECT "+orderItemColumns+" FROM order_items WHERE id = ?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.OrderItem{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.OrderItem{}, fmt.Errorf("get order_item: %w", err)
+	}
+	return x, nil
+}
+func (r *OrderItemRepository) List(ctx context.Context, f domain.OrderItemFilter, limit, offset int) ([]domain.OrderItem, error) {
+	var where []string
+	var args []any
+	ph := func() string { return "?" }
+	if f.ProductID > 0 {
+		args = append(args, f.ProductID)
+		where = append(where, "product_id = "+ph())
+	}
+	if f.BundleID > 0 {
+		args = append(args, f.BundleID)
+		where = append(where, "bundle_id = "+ph())
+	}
+	query := "SELECT " + orderItemColumns + " FROM order_items"
+	if len(where) > 0 {
+		query += " WHERE " + strings.Join(where, " AND ")
+	}
+	args = append(args, limit)
+	query += " ORDER BY id LIMIT " + ph()
+	args = append(args, offset)
+	query += " OFFSET " + ph()
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list order_items: %w", err)
+	}
+	defer rows.Close()
+	items := []domain.OrderItem{}
+	for rows.Next() {
+		x, err := scanOrderItem(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list order_items: %w", err)
+		}
+		items = append(items, x)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list order_items: %w", err)
+	}
+	return items, nil
+}
+
+func (r *OrderItemRepository) Update(ctx context.Context, id int64, in domain.OrderItemInput) (domain.OrderItem, error) {
+	_, err := r.db.ExecContext(ctx,
+		"UPDATE order_items SET quantity = ?, note = ?, product_id = ?, bundle_id = ? WHERE id = ?",
+		in.Quantity, in.Note, in.ProductID, in.BundleID, id)
+	if isForeignKeyViolation(err) {
+		// The service checked the ids, but a referred record was deleted since.
+		return domain.OrderItem{}, fmt.Errorf("%w: a referred record no longer exists", domain.ErrValidation)
+	}
+	if err != nil {
+		return domain.OrderItem{}, fmt.Errorf("update order_item: %w", err)
+	}
+	return r.Get(ctx, id)
+}
+
+func (r *OrderItemRepository) Delete(ctx context.Context, id int64) error {
+	res, err := r.db.ExecContext(ctx, "DELETE FROM order_items WHERE id = ?", id)
+	if err != nil {
+		if isForeignKeyViolation(err) {
+			return fmt.Errorf("%w: other records still refer to this order_item", domain.ErrConflict)
+		}
+		return fmt.Errorf("delete order_item: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("delete order_item: %w", err)
+	}
+	if n == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}

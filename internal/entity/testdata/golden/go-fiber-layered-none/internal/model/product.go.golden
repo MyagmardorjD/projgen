@@ -1,0 +1,107 @@
+package model
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Product is stored in the products table.
+type Product struct {
+	ID          int64       `json:"id"`
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	Price       float64     `json:"price"`
+	UnitPrice   json.Number `json:"unit_price"`
+	Stock       int         `json:"stock"`
+	Weight      int64       `json:"weight"`
+	Active      bool        `json:"active"`
+	ReleasedAt  time.Time   `json:"released_at"`
+	ParentID    *int64      `json:"parent_id"`
+	CreatedAt   time.Time   `json:"created_at"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+// ProductInput holds the fields a client sets on create and update.
+type ProductInput struct {
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	Price       float64     `json:"price"`
+	UnitPrice   json.Number `json:"unit_price"`
+	Stock       int         `json:"stock"`
+	Weight      int64       `json:"weight"`
+	Active      bool        `json:"active"`
+	ReleasedAt  time.Time   `json:"released_at"`
+	ParentID    *int64      `json:"parent_id"`
+}
+
+// Validate reports every invalid field.
+func (in ProductInput) Validate() error {
+	var errs []error
+	if strings.TrimSpace(in.Name) == "" {
+		errs = append(errs, errors.New("name is required"))
+	}
+	if utf8.RuneCountInString(in.Name) > 255 {
+		errs = append(errs, errors.New("name must be at most 255 characters"))
+	}
+	if _, ok := productDecimal(in.UnitPrice); !ok {
+		errs = append(errs, errors.New("unit_price must be a number with at most 15 digits before the point and 4 after it"))
+	}
+	if in.ParentID != nil && *in.ParentID <= 0 {
+		errs = append(errs, errors.New("parent_id must be a positive id or null"))
+	}
+	return errors.Join(errs...)
+}
+
+// Normalize returns in with its decimals written as they are stored, with
+// four places: 9.5 becomes 9.5000. Call it after Validate.
+func (in ProductInput) Normalize() ProductInput {
+	in.UnitPrice, _ = productDecimal(in.UnitPrice)
+	return in
+}
+
+var productDecimalRe = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
+
+// productDecimal writes n with four decimal places, the scale of its
+// NUMERIC(19,4) column; an absent value is zero. ok is false for exponents
+// and for more than 15 digits before the point or 4 after it.
+func productDecimal(n json.Number) (_ json.Number, ok bool) {
+	s := string(n)
+	if s == "" {
+		return "0.0000", true
+	}
+	if !productDecimalRe.MatchString(s) {
+		return n, false
+	}
+	sign := ""
+	if s[0] == '-' {
+		sign, s = "-", s[1:]
+	}
+	whole, frac, _ := strings.Cut(s, ".")
+	frac = strings.TrimRight(frac, "0")
+	if len(whole) > 15 || len(frac) > 4 {
+		return n, false
+	}
+	if whole == "0" && frac == "" {
+		sign = "" // -0 is 0
+	}
+	return json.Number(sign + whole + "." + frac + strings.Repeat("0", 4-len(frac))), true
+}
+
+// ProductFilter narrows a list. A zero field matches every record.
+type ProductFilter struct {
+	ParentID int64
+}
+
+// ProductRepository stores Product records.
+type ProductRepository interface {
+	Create(ctx context.Context, in ProductInput) (Product, error)
+	Get(ctx context.Context, id int64) (Product, error)
+	List(ctx context.Context, f ProductFilter, limit, offset int) ([]Product, error)
+	Update(ctx context.Context, id int64, in ProductInput) (Product, error)
+	Delete(ctx context.Context, id int64) error
+}

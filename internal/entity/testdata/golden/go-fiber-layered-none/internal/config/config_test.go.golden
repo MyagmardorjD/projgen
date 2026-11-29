@@ -1,0 +1,71 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+// valid returns the variables a valid configuration needs, with overrides
+// given as key, value pairs.
+func valid(kv ...string) map[string]string {
+	env := map[string]string{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		env[kv[i]] = kv[i+1]
+	}
+	return env
+}
+
+func TestLoad(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+		check   func(t *testing.T, c Config)
+	}{
+		{
+			name: "defaults",
+			env:  valid(),
+			check: func(t *testing.T, c Config) {
+				if c.Port != "8080" || c.Env != "dev" || c.ServiceName != "shop" || c.LogLevel != "INFO" {
+					t.Errorf("unexpected defaults: %+v", c)
+				}
+			},
+		},
+		{
+			name: "overrides",
+			env:  valid("PORT", "9090", "APP_ENV", "prod"),
+			check: func(t *testing.T, c Config) {
+				if c.Port != "9090" || c.Env != "prod" {
+					t.Errorf("overrides not applied: %+v", c)
+				}
+			},
+		},
+		{
+			name:    "port not a number",
+			env:     valid("PORT", "http"),
+			wantErr: "PORT",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, k := range []string{"PORT", "APP_ENV", "SERVICE_NAME", "LOG_LEVEL", "DATABASE_URL", "MIGRATE_ON_START",
+				"JWT_SECRET", "JWT_ISSUER", "JWT_AUDIENCE", "REDIS_URL"} {
+				t.Setenv(k, "")
+			}
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			c, err := Load()
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want it to mention %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			tt.check(t, c)
+		})
+	}
+}

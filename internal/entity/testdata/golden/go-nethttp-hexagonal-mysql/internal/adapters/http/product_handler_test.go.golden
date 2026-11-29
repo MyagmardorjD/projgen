@@ -1,0 +1,173 @@
+package httpadapter
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/MyagmardorjD/shop/internal/core/domain"
+	services "github.com/MyagmardorjD/shop/internal/core/services"
+)
+
+// fakeProductRepo is an in-memory domain.ProductRepository for tests.
+type fakeProductRepo struct {
+	mu         sync.Mutex
+	items      map[int64]domain.Product
+	next       int64
+	lastLimit  int
+	lastOffset int
+}
+
+func newFakeProductRepo() *fakeProductRepo {
+	return &fakeProductRepo{items: map[int64]domain.Product{}}
+}
+
+func (f *fakeProductRepo) Create(_ context.Context, in domain.ProductInput) (domain.Product, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.next++
+	now := time.Now().UTC()
+	x := domain.Product{ID: f.next, CreatedAt: now, UpdatedAt: now, Name: in.Name, Description: in.Description, Price: in.Price, UnitPrice: in.UnitPrice, Stock: in.Stock, Weight: in.Weight, Active: in.Active, ReleasedAt: in.ReleasedAt, ParentID: in.ParentID}
+	f.items[x.ID] = x
+	return x, nil
+}
+
+func (f *fakeProductRepo) Get(_ context.Context, id int64) (domain.Product, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x, ok := f.items[id]
+	if !ok {
+		return domain.Product{}, domain.ErrNotFound
+	}
+	return x, nil
+}
+
+func (f *fakeProductRepo) List(_ context.Context, filter domain.ProductFilter, limit, offset int) ([]domain.Product, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastLimit, f.lastOffset = limit, offset
+	out := []domain.Product{}
+	for id := int64(1); id <= f.next; id++ {
+		x, ok := f.items[id]
+		if !ok || filter.ParentID > 0 && (x.ParentID == nil || *x.ParentID != filter.ParentID) {
+			continue
+		}
+		out = append(out, x)
+	}
+	if offset >= len(out) {
+		return []domain.Product{}, nil
+	}
+	out = out[offset:]
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeProductRepo) Update(_ context.Context, id int64, in domain.ProductInput) (domain.Product, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x, ok := f.items[id]
+	if !ok {
+		return domain.Product{}, domain.ErrNotFound
+	}
+	x.Name = in.Name
+	x.Description = in.Description
+	x.Price = in.Price
+	x.UnitPrice = in.UnitPrice
+	x.Stock = in.Stock
+	x.Weight = in.Weight
+	x.Active = in.Active
+	x.ReleasedAt = in.ReleasedAt
+	x.ParentID = in.ParentID
+	x.UpdatedAt = time.Now().UTC()
+	f.items[id] = x
+	return x, nil
+}
+
+func (f *fakeProductRepo) Delete(_ context.Context, id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.items[id]; !ok {
+		return domain.ErrNotFound
+	}
+	delete(f.items, id)
+	return nil
+}
+
+// refProductID returns a pointer for an optional ref field.
+func refProductID(id int64) *int64 { return &id }
+
+// TestProductRoutes walks one record through create, read, list,
+// update and delete, checking status codes and error cases on the way.
+func TestProductRoutes(t *testing.T) {
+	d := testDeps(nil)
+	d.Products = services.NewProductService(newFakeProductRepo())
+	const base = "/api/v1/products"
+	valid := `{"name":"sample","description":"sample text","price":9.5,"unit_price":9.5,"stock":1,"weight":1,"active":true,"released_at":"2026-01-02T15:04:05Z","parent_id":null}`
+
+	steps := []struct {
+		name       string
+		method     string
+		path       string
+		body       string
+		wantStatus int
+		wantBody   string
+	}{
+		{"create", http.MethodPost, base, valid, http.StatusCreated, `"id":1`},
+		{"create invalid json", http.MethodPost, base, `{`, http.StatusBadRequest, "invalid JSON"},
+		{"create without name", http.MethodPost, base, `{}`, http.StatusUnprocessableEntity, "name is required"},
+		{"create with imprecise unit_price", http.MethodPost, base, `{"name":"sample","description":"sample text","price":9.5,"unit_price":9.5,"stock":1,"weight":1,"active":true,"released_at":"2026-01-02T15:04:05Z","parent_id":null,"unit_price":0.00001}`, http.StatusUnprocessableEntity, "unit_price must be a number"},
+		{"get", http.MethodGet, base + "/1", "", http.StatusOK, `"id":1`},
+		{"get missing", http.MethodGet, base + "/999", "", http.StatusNotFound, "not found"},
+		{"get bad id", http.MethodGet, base + "/abc", "", http.StatusBadRequest, "invalid id"},
+		{"list", http.MethodGet, base + "?limit=10&offset=0", "", http.StatusOK, `"id":1`},
+		{"create with unknown parent_id", http.MethodPost, base, `{"name":"sample","description":"sample text","price":9.5,"unit_price":9.5,"stock":1,"weight":1,"active":true,"released_at":"2026-01-02T15:04:05Z","parent_id":null,"parent_id":999}`, http.StatusUnprocessableEntity, "product 999 does not exist"},
+		{"create child", http.MethodPost, base, `{"name":"sample","description":"sample text","price":9.5,"unit_price":9.5,"stock":1,"weight":1,"active":true,"released_at":"2026-01-02T15:04:05Z","parent_id":null,"parent_id":1}`, http.StatusCreated, `"parent_id":1`},
+		{"list by parent_id", http.MethodGet, base + "?parent_id=1", "", http.StatusOK, `"id":2`},
+		{"list by other parent_id", http.MethodGet, base + "?parent_id=2", "", http.StatusOK, "[]"},
+		{"list by bad parent_id", http.MethodGet, base + "?parent_id=abc", "", http.StatusBadRequest, "invalid parent_id"},
+		{"update to its own child", http.MethodPut, base + "/1", `{"name":"sample","description":"sample text","price":9.5,"unit_price":9.5,"stock":1,"weight":1,"active":true,"released_at":"2026-01-02T15:04:05Z","parent_id":null,"parent_id":2}`, http.StatusUnprocessableEntity, "own ancestor"},
+		{"delete child", http.MethodDelete, base + "/2", "", http.StatusNoContent, ""},
+		{"update", http.MethodPut, base + "/1", valid, http.StatusOK, `"id":1`},
+		{"update missing", http.MethodPut, base + "/999", valid, http.StatusNotFound, "not found"},
+		{"delete", http.MethodDelete, base + "/1", "", http.StatusNoContent, ""},
+		{"delete again", http.MethodDelete, base + "/1", "", http.StatusNotFound, "not found"},
+		{"list empty", http.MethodGet, base, "", http.StatusOK, "[]"},
+	}
+	for _, st := range steps {
+		req := httptest.NewRequest(st.method, st.path, strings.NewReader(st.body))
+		req.Header.Set("Content-Type", "application/json")
+		status, got, _ := do(t, d, req)
+		if status != st.wantStatus {
+			t.Fatalf("%s: status = %d, want %d (body %s)", st.name, status, st.wantStatus, got)
+		}
+		if !strings.Contains(got, st.wantBody) {
+			t.Errorf("%s: body = %s, want to contain %s", st.name, got, st.wantBody)
+		}
+	}
+}
+
+// The response must be the Product JSON shape clients rely on.
+func TestProductJSONShape(t *testing.T) {
+	d := testDeps(nil)
+	d.Products = services.NewProductService(newFakeProductRepo())
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/products", strings.NewReader(`{"name":"sample","description":"sample text","price":9.5,"unit_price":9.5,"stock":1,"weight":1,"active":true,"released_at":"2026-01-02T15:04:05Z","parent_id":null}`))
+	req.Header.Set("Content-Type", "application/json")
+	_, body, _ := do(t, d, req)
+
+	var got map[string]any
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("not JSON: %v: %s", err, body)
+	}
+	for _, key := range []string{"id", "name", "description", "price", "unit_price", "stock", "weight", "active", "released_at", "parent_id", "created_at", "updated_at"} {
+		if _, ok := got[key]; !ok {
+			t.Errorf("response missing %q: %s", key, body)
+		}
+	}
+}

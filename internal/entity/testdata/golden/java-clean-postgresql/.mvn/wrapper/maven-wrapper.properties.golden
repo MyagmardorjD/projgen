@@ -1,0 +1,3 @@
+wrapperVersion=0-golden
+distributionType=only-script
+distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/0-golden/apache-maven-0-golden-bin.zip

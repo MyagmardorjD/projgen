@@ -1,0 +1,15 @@
+package com.techpartners.shop.domain;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import java.time.Instant;
+
+/** A OrderItem stored in the order_items table. */
+public record OrderItem(
+        long id,
+        @JsonProperty("quantity") int quantity,
+        @JsonProperty("note") String note,
+        @JsonProperty("product_id") long productID,
+        @JsonProperty("bundle_id") Long bundleID,
+        @JsonProperty("created_at") Instant createdAt,
+        @JsonProperty("updated_at") Instant updatedAt) {
+}

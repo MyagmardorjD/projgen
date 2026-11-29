@@ -1,0 +1,124 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/MyagmardorjD/shop/internal/domain"
+)
+
+// ProductRepository stores Product records in postgresql.
+type ProductRepository struct {
+	db *sql.DB
+}
+
+func NewProductRepository(db *sql.DB) *ProductRepository {
+	return &ProductRepository{db: db}
+}
+
+const productColumns = "id, name, description, price, unit_price, stock, weight, active, released_at, parent_id, created_at, updated_at"
+
+func scanProduct(row interface{ Scan(...any) error }) (domain.Product, error) {
+	var x domain.Product
+	err := row.Scan(&x.ID, &x.Name, &x.Description, &x.Price, &x.UnitPrice, &x.Stock, &x.Weight, &x.Active, &x.ReleasedAt, &x.ParentID, &x.CreatedAt, &x.UpdatedAt)
+	return x, err
+}
+
+func (r *ProductRepository) Create(ctx context.Context, in domain.ProductInput) (domain.Product, error) {
+	row := r.db.QueryRowContext(ctx,
+		"INSERT INTO products (name, description, price, unit_price, stock, weight, active, released_at, parent_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING "+productColumns,
+		in.Name, in.Description, in.Price, in.UnitPrice, in.Stock, in.Weight, in.Active, in.ReleasedAt, in.ParentID)
+	x, err := scanProduct(row)
+	if isForeignKeyViolation(err) {
+		// The service checked the ids, but a referred record was deleted since.
+		return domain.Product{}, fmt.Errorf("%w: a referred record no longer exists", domain.ErrValidation)
+	}
+	if err != nil {
+		return domain.Product{}, fmt.Errorf("insert product: %w", err)
+	}
+	return x, nil
+}
+
+func (r *ProductRepository) Get(ctx context.Context, id int64) (domain.Product, error) {
+	x, err := scanProduct(r.db.QueryRowContext(ctx,
+		"SELECT "+productColumns+" FROM products WHERE id = $1", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Product{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Product{}, fmt.Errorf("get product: %w", err)
+	}
+	return x, nil
+}
+func (r *ProductRepository) List(ctx context.Context, f domain.ProductFilter, limit, offset int) ([]domain.Product, error) {
+	var where []string
+	var args []any
+	ph := func() string { return fmt.Sprintf("$%d", len(args)) }
+	if f.ParentID > 0 {
+		args = append(args, f.ParentID)
+		where = append(where, "parent_id = "+ph())
+	}
+	query := "SELECT " + productColumns + " FROM products"
+	if len(where) > 0 {
+		query += " WHERE " + strings.Join(where, " AND ")
+	}
+	args = append(args, limit)
+	query += " ORDER BY id LIMIT " + ph()
+	args = append(args, offset)
+	query += " OFFSET " + ph()
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list products: %w", err)
+	}
+	defer rows.Close()
+	items := []domain.Product{}
+	for rows.Next() {
+		x, err := scanProduct(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list products: %w", err)
+		}
+		items = append(items, x)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list products: %w", err)
+	}
+	return items, nil
+}
+
+func (r *ProductRepository) Update(ctx context.Context, id int64, in domain.ProductInput) (domain.Product, error) {
+	x, err := scanProduct(r.db.QueryRowContext(ctx,
+		"UPDATE products SET name = $1, description = $2, price = $3, unit_price = $4, stock = $5, weight = $6, active = $7, released_at = $8, parent_id = $9, updated_at = now() WHERE id = $10 RETURNING "+productColumns,
+		in.Name, in.Description, in.Price, in.UnitPrice, in.Stock, in.Weight, in.Active, in.ReleasedAt, in.ParentID, id))
+	if isForeignKeyViolation(err) {
+		// The service checked the ids, but a referred record was deleted since.
+		return domain.Product{}, fmt.Errorf("%w: a referred record no longer exists", domain.ErrValidation)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Product{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Product{}, fmt.Errorf("update product: %w", err)
+	}
+	return x, nil
+}
+
+func (r *ProductRepository) Delete(ctx context.Context, id int64) error {
+	res, err := r.db.ExecContext(ctx, "DELETE FROM products WHERE id = $1", id)
+	if err != nil {
+		if isForeignKeyViolation(err) {
+			return fmt.Errorf("%w: other records still refer to this product", domain.ErrConflict)
+		}
+		return fmt.Errorf("delete product: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("delete product: %w", err)
+	}
+	if n == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}

@@ -1,0 +1,103 @@
+package com.techpartners.shop.usecase;
+
+import com.techpartners.shop.domain.NotFoundException;
+import com.techpartners.shop.domain.ValidationException;
+import com.techpartners.shop.domain.OrderItem;
+import com.techpartners.shop.domain.OrderItemFilter;
+import com.techpartners.shop.domain.OrderItemInput;
+import com.techpartners.shop.domain.OrderItemRepository;
+import com.techpartners.shop.domain.ProductRepository;
+import com.techpartners.shop.domain.ProductRepository;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.stereotype.Service;
+
+/** Business rules for order_items. */
+@Service
+public class OrderItemService {
+
+    static final int DEFAULT_PAGE_SIZE = 20;
+    static final int MAX_PAGE_SIZE = 100;
+
+    private final OrderItemRepository repo;
+    private final ProductRepository productRepo;
+    private final ProductRepository bundleRepo;
+
+    public OrderItemService(OrderItemRepository repo, ProductRepository productRepo, ProductRepository bundleRepo) {
+        this.repo = repo;
+        this.productRepo = productRepo;
+        this.bundleRepo = bundleRepo;
+    }
+
+    /** Validates in and stores a new record. */
+    public OrderItem create(OrderItemInput in) {
+        validate(in);
+        checkRefs(0, in);
+        return repo.create(in);
+    }
+
+    /** Returns one record or throws {@link NotFoundException}. */
+    public OrderItem get(long id) {
+        if (id <= 0) {
+            throw new NotFoundException();
+        }
+        return repo.get(id);
+    }
+
+    /** Returns one page ordered by id. limit defaults to 20 and is capped at 100. */
+    public List<OrderItem> list(OrderItemFilter filter, int limit, int offset) {
+        if (limit <= 0) {
+            limit = DEFAULT_PAGE_SIZE;
+        }
+        limit = Math.min(limit, MAX_PAGE_SIZE);
+        return repo.list(filter, limit, Math.max(offset, 0));
+    }
+
+    /** Validates in and replaces the record's fields. */
+    public OrderItem update(long id, OrderItemInput in) {
+        validate(in);
+        if (id <= 0) {
+            throw new NotFoundException();
+        }
+        checkRefs(id, in);
+        return repo.update(id, in);
+    }
+
+    /** Removes the record or throws {@link NotFoundException}. */
+    public void delete(long id) {
+        if (id <= 0) {
+            throw new NotFoundException();
+        }
+        repo.delete(id);
+    }
+
+    private static void validate(OrderItemInput in) {
+        List<String> problems = in.problems();
+        if (!problems.isEmpty()) {
+            throw new ValidationException(problems);
+        }
+    }
+
+    /**
+     * Reports every referred record that does not exist as a validation
+     * problem. id is the record being updated, 0 on create.
+     */
+    private void checkRefs(long id, OrderItemInput in) {
+        List<String> problems = new ArrayList<>();
+        try {
+            productRepo.get(in.productID());
+        } catch (NotFoundException e) {
+            problems.add("product_id: product " + in.productID() + " does not exist");
+        }
+        if (in.bundleID() != null) {
+            try {
+                bundleRepo.get(in.bundleID());
+            } catch (NotFoundException e) {
+                problems.add("bundle_id: product " + in.bundleID() + " does not exist");
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new ValidationException(problems);
+        }
+    }
+}
