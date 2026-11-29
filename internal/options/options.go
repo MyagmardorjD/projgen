@@ -76,6 +76,14 @@ type Options struct {
 }
 
 // HasExtra reports whether the extra was selected.
+// ExtrasFor lists the extras a project in language can have.
+func ExtrasFor(language string) []Choice {
+	if language != "java" {
+		return slices.Clone(Extras)
+	}
+	return slices.DeleteFunc(slices.Clone(Extras), func(c Choice) bool { return slices.Contains(GoOnlyExtras, c.Value) })
+}
+
 func (o Options) HasExtra(name string) bool { return slices.Contains(o.Extras, name) }
 
 var (

@@ -142,7 +142,11 @@ func TestOptions(t *testing.T) {
 		}
 		Prefixes map[string]string `json:"module_prefixes"`
 		Keywords []string          `json:"java_keywords"`
+		GoOnly   []string          `json:"go_only_extras"`
 	}](t, resp)
+	if !slices.Equal(got.GoOnly, options.GoOnlyExtras) {
+		t.Errorf("go only extras = %v", got.GoOnly)
+	}
 	if got.Prefixes["java"] != "mn.example" || got.Prefixes["go"] == "" || !slices.Contains(got.Keywords, "class") {
 		t.Errorf("prefixes = %v, keywords = %v", got.Prefixes, got.Keywords)
 	}

@@ -180,7 +180,8 @@ func (s *Server) options(w http.ResponseWriter, _ *http.Request) {
 		"module_prefixes": map[string]string{
 			"go": options.DefaultPrefix("go"), "java": options.DefaultPrefix("java"),
 		},
-		"java_keywords": options.JavaKeywords(),
+		"java_keywords":  options.JavaKeywords(),
+		"go_only_extras": options.GoOnlyExtras,
 	}
 	if err != nil {
 		resp["preset_warning"] = err.Error()

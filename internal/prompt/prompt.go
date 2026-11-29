@@ -144,7 +144,7 @@ func (p *Prompter) askStack(o options.Options) (options.Options, error) {
 	if o.Database, err = p.choice("Database", options.Databases); err != nil {
 		return o, err
 	}
-	if o.Extras, err = p.multi("Extras", options.Extras); err != nil {
+	if o.Extras, err = p.multi("Extras", options.ExtrasFor(o.Language)); err != nil {
 		return o, err
 	}
 	return o, o.Validate()

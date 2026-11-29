@@ -722,4 +722,5 @@ func cmdList(out io.Writer) {
 	section("Architectures", options.Architectures)
 	section("Databases", options.Databases)
 	section("Extras", options.Extras)
+	fmt.Fprintf(out, "Go only (they wrap Go libraries): %s\n", strings.Join(options.GoOnlyExtras, ", "))
 }

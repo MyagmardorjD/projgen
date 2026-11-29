@@ -124,3 +124,23 @@ func TestDefaultModule_FromEnvironment(t *testing.T) {
 		t.Errorf("err = %v, want it to name %s", err, JavaPrefixEnv)
 	}
 }
+
+func TestExtrasFor(t *testing.T) {
+	if len(ExtrasFor("go")) != len(Extras) {
+		t.Errorf("Go should offer every extra")
+	}
+	java := ExtrasFor("java")
+	if len(java) != len(Extras)-len(GoOnlyExtras) {
+		t.Errorf("java extras = %v", java)
+	}
+	for _, c := range java {
+		o := Options{Name: "svc", Module: "com.example.svc", Language: "java", Framework: "spring-boot",
+			Architecture: "clean", Database: "postgresql", Extras: []string{c.Value}}
+		if c.Value == "docker-compose" {
+			o.Extras = append(o.Extras, "docker")
+		}
+		if err := o.Validate(); err != nil {
+			t.Errorf("%s offered for Java but rejected: %v", c.Value, err)
+		}
+	}
+}

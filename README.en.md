@@ -104,7 +104,7 @@ extras: [docker, docker-compose, gitlab-ci, swagger, migrations]   # + github-ac
 
 ### TechPartners libraries (Go only)
 
-Extras for the Go libraries of [techpartners-asia](https://github.com/techpartners-asia). Their versions are checked on proxy.golang.org like any other module (`projgen update`). Choosing one for a Java project is an error.
+Extras for the Go libraries of [techpartners-asia](https://github.com/techpartners-asia). Their versions are checked on proxy.golang.org like any other module (`projgen update`). Choosing one for a Java project is an error. The web UI marks them "Go only" (*Зөвхөн Go*) and disables them when Java is picked; `projgen new` doesn't offer them for Java projects.
 
 | Extra | Module | What you get |
 | --- | --- | --- |

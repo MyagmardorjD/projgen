@@ -75,9 +75,13 @@ func TestAsk(t *testing.T) {
 func TestAsk_Java(t *testing.T) {
 	parent := t.TempDir()
 	// name, language 2 (Java), default package, location, defaults, no extras, confirm
-	o, dir, err := New(strings.NewReader("order-service\n2\n\n"+parent+"\n\n\n\n\n\n"), io.Discard).Ask(Request{DefaultParent: parent})
+	var out strings.Builder
+	o, dir, err := New(strings.NewReader("order-service\n2\n\n"+parent+"\n\n\n\n\n\n"), &out).Ask(Request{DefaultParent: parent})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "QPay") || !strings.Contains(out.String(), "Redis") {
+		t.Errorf("Java extras should leave out the Go-only ones:\n%s", out.String())
 	}
 	if o.Language != "java" || o.Framework != "spring-boot" || o.Module != "com.techpartners.orderservice" {
 		t.Errorf("got %s/%s/%s", o.Language, o.Framework, o.Module)

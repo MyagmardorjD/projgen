@@ -104,7 +104,7 @@ extras: [docker, docker-compose, gitlab-ci, swagger, migrations]   # + github-ac
 
 ### TechPartners сангууд (зөвхөн Go)
 
-[techpartners-asia](https://github.com/techpartners-asia)-ийн Go сангуудыг нэмэлтээр сонгоно. Хувилбарыг бусад модулийн адил proxy.golang.org-оос шалгана (`projgen update`). Java төсөлд сонговол алдаа заана.
+[techpartners-asia](https://github.com/techpartners-asia)-ийн Go сангуудыг нэмэлтээр сонгоно. Хувилбарыг бусад модулийн адил proxy.golang.org-оос шалгана (`projgen update`). Java төсөлд сонговол алдаа заана. Вэб хуудсанд эдгээр нь "Зөвхөн Go" тэмдэгтэй, Java сонгоход идэвхгүй болно; `projgen new` Java төсөлд тэднийг санал болгохгүй.
 
 | Нэмэлт | Модуль | Үүсэх зүйл |
 | --- | --- | --- |

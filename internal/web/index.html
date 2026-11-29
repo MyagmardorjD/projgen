@@ -46,6 +46,10 @@ input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px;
 .opt:hover div { border-color: var(--muted); }
 .opt input:checked + div { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .opt input:focus-visible + div { outline: 2px solid var(--accent); outline-offset: 2px; }
+.opt .badge { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--muted); vertical-align: 1px; }
+.opt.off { cursor: not-allowed; }
+.opt.off div { opacity: .45; }
+.opt.off:hover div { border-color: var(--line); }
 .path { font-family: var(--mono); font-size: 13px; background: var(--bg); border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; word-break: break-all; }
 .checks { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .checks label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
@@ -212,10 +216,25 @@ function split(label) {
 
 function choices(container, name, list, type) {
   container.replaceChildren(...list.map((c, i) => {
-    const [title, sub] = split(c.label);
+    let [title, sub] = split(c.label);
     const input = el('input', { type, name, value: c.value, checked: type === 'radio' && i === 0 });
-    return el('label', { class: 'opt' }, input, el('div', {}, el('b', {}, title), sub ? el('small', {}, sub) : ''));
+    const goOnly = name === 'extras' && (meta.go_only_extras || []).includes(c.value);
+    if (goOnly) sub = sub.replace(/(^|,\s*)Go$/, ''); // the badge says it
+    const badge = goOnly ? el('span', { class: 'badge' }, 'Зөвхөн Go') : '';
+    return el('label', { class: 'opt' }, input, el('div', {}, el('b', {}, title, badge), sub ? el('small', {}, sub) : ''));
   }));
+}
+
+// Extras that wrap Go libraries cannot be picked for a Java project.
+function syncExtras(lang) {
+  for (const n of document.querySelectorAll('input[name="extras"]')) {
+    const off = lang === 'java' && (meta.go_only_extras || []).includes(n.value);
+    if (off) n.checked = false;
+    n.disabled = off;
+    const opt = n.closest('.opt');
+    opt.classList.toggle('off', off);
+    opt.title = off ? 'Go сан тул Java төсөлд байхгүй' : '';
+  }
 }
 
 function picked(name) {
@@ -471,6 +490,7 @@ function onLanguage() {
   choices($('framework'), 'framework', meta.frameworks[lang], 'radio');
   $('moduleLabel').textContent = lang === 'java' ? 'Java base package' : 'Go module зам';
   $('tidyWrap').classList.toggle('hidden', lang !== 'go');
+  syncExtras(lang);
   syncModule();
 }
 
@@ -481,6 +501,7 @@ async function init() {
   choices($('architecture'), 'architecture', meta.architectures, 'radio');
   choices($('database'), 'database', meta.databases, 'radio');
   choices($('extras'), 'extras', meta.extras, 'checkbox');
+  syncExtras(picked('language'));
   $('parent').value = meta.default_parent;
   const openWith = { Finder: 'Finder-ээр нээх', Explorer: 'Explorer-оор нээх' }[meta.file_manager];
   if (openWith) $('openFolder').textContent = openWith;
