@@ -18,7 +18,7 @@ import {{.P.domain.Name}}.{{.E.Name}}Filter;
 {{- end}}
 import {{.P.domain.Name}}.{{.E.Name}}Input;
 {{- if .Refs}}
-{{- range .Refs}}
+{{- range .Lookups}}
 import {{$.P.domain.Name}}.{{.Target.Name}}Repository;
 {{- end}}
 {{- end}}
@@ -31,11 +31,11 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 
 class {{.E.Name}}ServiceTest {
-{{range .Refs}}
+{{range .Lookups}}
     // An unstubbed get finds the {{.Target.Snake}}; tests make the ids they need missing.
     private final {{.Target.Name}}Repository {{.RefVar}}Repo = mock({{.Target.Name}}Repository.class);
 {{end}}
-    private final {{.E.Name}}Service service = new {{.E.Name}}Service(new InMemory{{.E.Name}}Repository(){{range .Refs}}, {{.RefVar}}Repo{{end}});
+    private final {{.E.Name}}Service service = new {{.E.Name}}Service(new InMemory{{.E.Name}}Repository(){{range .Lookups}}, {{.RefVar}}Repo{{end}});
 {{- if .Refs}}
     private static final {{.E.Name}}Filter ALL = new {{.E.Name}}Filter({{range $i, $f := .Refs}}{{if $i}}, {{end}}0{{end}});
 {{- end}}
@@ -152,6 +152,27 @@ class {{.E.Name}}ServiceTest {
         assertThatThrownBy(() -> service.delete(99)).isInstanceOf(NotFoundException.class);
     }
 {{- range $r := .Refs}}
+{{- if $r.Self}}
+
+    @Test
+    void {{$r.Java}}CannotMakeALoop() {
+        {{$.E.Name}} root = service.create(sample());
+        {{$.E.Name}} child = service.create(new {{$.E.Name}}Input({{range $i, $f := $.Fields}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}root.id(){{else}}{{$f.JavaSample}}{{end}}{{end}}));
+        assertThat(child.{{$r.Java}}()).isEqualTo(root.id());
+        assertThat(service.list(new {{$.E.Name}}Filter({{range $i, $f := $.Refs}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}root.id(){{else}}0{{end}}{{end}}), 0, 0))
+                .extracting({{$.E.Name}}::id).containsExactly(child.id());
+        for (long parent : new long[] {root.id(), child.id()}) {
+            {{$.E.Name}}Input in = new {{$.E.Name}}Input({{range $i, $f := $.Fields}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}parent{{else}}{{$f.JavaSample}}{{end}}{{end}});
+            assertThatThrownBy(() -> service.update(root.id(), in))
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("own ancestor");
+        }
+        assertThatThrownBy(() -> service.create(new {{$.E.Name}}Input({{range $i, $f := $.Fields}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}999L{{else}}{{$f.JavaSample}}{{end}}{{end}})))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("{{$r.Target.Snake}} 999 does not exist");
+        assertThat(service.update(child.id(), sample()).{{$r.Java}}()).isNull();
+    }
+{{- else}}
 
     @Test
     void createRejectsUnknown{{$r.RefGo}}() {
@@ -168,5 +189,14 @@ class {{.E.Name}}ServiceTest {
         assertThat(service.list(new {{$.E.Name}}Filter({{range $i, $f := $.Refs}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}1{{else}}0{{end}}{{end}}), 0, 0)).hasSize(1);
         assertThat(service.list(new {{$.E.Name}}Filter({{range $i, $f := $.Refs}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}2{{else}}0{{end}}{{end}}), 0, 0)).isEmpty();
     }
+{{- end}}
+{{- if and $r.Optional (not $r.Self)}}
+
+    @Test
+    void {{$r.Java}}MayBeNull() {
+        {{$.E.Name}}Input in = new {{$.E.Name}}Input({{range $i, $f := $.Fields}}{{if $i}}, {{end}}{{if eq $f.Name $r.Name}}null{{else}}{{$f.JavaSample}}{{end}}{{end}});
+        assertThat(service.create(in).{{$r.Java}}()).isNull();
+    }
+{{- end}}
 {{- end}}
 }

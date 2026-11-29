@@ -47,7 +47,7 @@ public class InMemory{{.E.Name}}Repository implements {{.E.Name}}Repository {
     public List<{{.E.Name}}> list({{if .Refs}}{{.E.Name}}Filter filter, {{end}}int limit, int offset) {
         return rows.values().stream()
 {{- range .Refs}}
-                .filter(x -> filter.{{.Java}}() <= 0 || x.{{.Java}}() == filter.{{.Java}}())
+                .filter(x -> filter.{{.Java}}() <= 0 || {{if .Optional}}x.{{.Java}}() != null && {{end}}x.{{.Java}}() == filter.{{.Java}}())
 {{- end}}
                 .skip(offset).limit(limit).toList();
     }

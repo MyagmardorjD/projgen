@@ -229,6 +229,8 @@ Spring component scan хийдэг тул юу ч гараар холбох ша
 projgen add entity Customer name:string:required
 projgen add entity Order total:decimal customer:ref          # Customer-ийг заана
 projgen add entity Post title:string author:ref:Person      # талбарын нэр entity-ийн нэрээс өөр бол
+projgen add entity Category name:string parent:ref:Category:optional   # өөрийгөө заана (мод бүтэц)
+projgen add entity Ticket title:string assignee:ref:Person:optional    # хоосон байж болно
 ```
 
 `customer:ref` нь `customer_id` багана, JSON талбар үүсгэнэ (заавал бөглөнө, `_id`-гүйгээр бичнэ). Заасан entity төсөлд аль хэдийн байх ёстой. Үүсэх зүйлс (Go, Java аль алинд):
@@ -243,7 +245,19 @@ projgen add entity Post title:string author:ref:Person      # талбарын �
 
 Go дээр `main.go`-д `deps.Orders = ...NewOrderService(..., deps.Customers)` гэж холбогдоно. Ref-ээс өмнө үүссэн төсөлд `errors.go`, `entity_helpers.go`, эцэг repository-г `409` буцаадаг болгож автоматаар засна. Засах боломжгүй бол гараар хийх алхмыг хэвлэнэ. Java дээр `EntityExceptionHandler`-т `DataIntegrityViolationException` → `409` нэмэгдэнэ.
 
-Хязгаарлалт: ref нь үргэлж заавал (nullable биш), entity өөрийгөө заах боломжгүй (жишээ нь `Category.parent`). DB-гүй (санах ойн) төсөлд эцэг бичлэгийг устгахад саадгүй.
+#### Заавал биш ref (`:optional`)
+
+Төгсгөлд нь `:optional` нэмбэл (`assignee:ref:Person:optional`) холбоо хоосон байж болно:
+
+| Юу | Хэрхэн |
+| --- | --- |
+| Багана, төрөл | `assignee_id BIGINT` (`NOT NULL`-гүй). Go-д `*int64`, Java-д `Long`. JSON-д илгээгээгүй эсвэл `null` бол холбоогүй |
+| Шалгалт | Утга өгсөн үед л эцэг бичлэг байгаа эсэхийг шалгана. `0` эсвэл сөрөг бол `422` |
+| Эцэг бичлэгийг устгах | `ON DELETE SET NULL`: устгахад саадгүй, хүүхдүүдийн `assignee_id` нь `null` болно (`409` гарахгүй) |
+
+Entity өөрийгөө зөвхөн `:optional`-аар заана (`parent:ref:Category:optional`), эс тэгвээс анхны бичлэгийг үүсгэх боломжгүй. Энэ үед service нь өөрийн repository-гоор шалгах тул `main.go`-д нэмэлт холбоос хэрэггүй. Засахдаа давталт үүсгэхийг хориглоно: бичлэгийг өөрийг нь эсвэл өөрийн удамшлын аль нэг хүүхдийг нь эцэг болговол `422 parent_id: a category cannot be its own ancestor`. `GET /api/v1/categories?parent_id=5` нь 5-ын шууд хүүхдүүдийг буцаана.
+
+Хязгаарлалт: DB-гүй (санах ойн) төсөлд эцэг бичлэгийг устгахад саадгүй, хүүхдүүд нь хуучин id-гаа хадгална. Эцэггүй (`null`) бичлэгүүдийг шүүх боломж одоогоор байхгүй.
 
 ## Технологийн хувилбарууд
 

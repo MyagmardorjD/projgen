@@ -34,7 +34,11 @@ func (in {{.E.Name}}Input) Validate() error {
 		errs = append(errs, errors.New("{{.JSON}} is required"))
 	}
 {{- end}}
-{{- if eq .Type "ref"}}
+{{- if and (eq .Type "ref") .Optional}}
+	if in.{{.Go}} != nil && *in.{{.Go}} <= 0 {
+		errs = append(errs, errors.New("{{.JSON}} must be a positive id or null"))
+	}
+{{- else if eq .Type "ref"}}
 	if in.{{.Go}} <= 0 {
 		errs = append(errs, errors.New("{{.JSON}} is required"))
 	}

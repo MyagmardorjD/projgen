@@ -37,7 +37,7 @@ public class Jdbc{{.E.Name}}Repository implements {{.E.Name}}Repository {
         return new {{.E.Name}}(
                 rs.getLong("id"),
 {{- range .Fields}}
-                rs.{{.JavaGet}}("{{.Column}}"){{if eq .Type "time"}}.toInstant(){{end}},
+                {{if and .Ref .Optional}}rs.getObject("{{.Column}}", Long.class){{else}}rs.{{.JavaGet}}("{{.Column}}"){{if eq .Type "time"}}.toInstant(){{end}}{{end}},
 {{- end}}
                 rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("updated_at").toInstant());
