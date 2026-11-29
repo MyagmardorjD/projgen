@@ -29,6 +29,10 @@ func javaCombos() []options.Options {
 	// A database without the migrations extra: the repository test applies the script itself.
 	out = append(out, options.Options{Name: "shop", Module: "com.techpartners.shop", Language: "java",
 		Framework: "spring-boot", Architecture: "layered", Database: "mysql"})
+	// A database with the extras that add required settings (JWT_SECRET, REDIS_URL).
+	out = append(out, options.Options{Name: "shop", Module: "com.techpartners.shop", Language: "java",
+		Framework: "spring-boot", Architecture: "hexagonal", Database: "postgresql",
+		Extras: []string{"migrations", "auth", "redis"}})
 	return out
 }
 
@@ -36,6 +40,11 @@ func javaName(o options.Options) string {
 	n := o.Architecture + "-" + o.Database
 	if !o.HasExtra("migrations") && o.Database != "none" {
 		n += "-nomigrations"
+	}
+	for _, e := range []string{"auth", "redis"} {
+		if o.HasExtra(e) {
+			n += "-" + e
+		}
 	}
 	return n
 }
