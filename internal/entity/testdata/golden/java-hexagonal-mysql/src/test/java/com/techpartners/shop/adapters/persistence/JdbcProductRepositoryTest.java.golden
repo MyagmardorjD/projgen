@@ -44,14 +44,18 @@ class JdbcProductRepositoryTest {
         repo = new JdbcProductRepository(jdbc);
     }
 
-    /** Runs the newest migration script that creates table. */
+    /** Runs the newest migration script that creates table, then those that add columns to it. */
     private static void runScript(DataSource ds, String table) throws IOException {
-        Resource[] scripts = new PathMatchingResourcePatternResolver()
-                .getResources("classpath:db/migration/V*__create_" + table + ".sql");
-        Resource latest = Arrays.stream(scripts)
+        PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
+        Resource latest = Arrays.stream(resolver.getResources("classpath:db/migration/V*__create_" + table + ".sql"))
                 .max(Comparator.comparing(Resource::getFilename))
                 .orElseThrow(() -> new IllegalStateException("no migration for " + table));
+        Resource[] alters = resolver.getResources("classpath:db/migration/V*__add_*_to_" + table + ".sql");
+        Arrays.sort(alters, Comparator.comparing(Resource::getFilename));
         new ResourceDatabasePopulator(latest).execute(ds);
+        if (alters.length > 0) {
+            new ResourceDatabasePopulator(alters).execute(ds);
+        }
     }
 
     private static ProductInput sample() {

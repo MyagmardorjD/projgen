@@ -2,6 +2,7 @@ package entity
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/format"
 	"os"
@@ -80,39 +81,59 @@ func seedVar(table string) string { return camel(table) + "ID" }
 
 type column struct {
 	name, sqlType string
+	nullable      bool
 	ref           string // table a foreign key points to
 }
 
 var (
-	columnRe = regexp.MustCompile(`^\s+([a-z][a-z0-9_]*) ([A-Z][A-Z0-9(), ]*?) NOT NULL,?$`)
+	// "    name VARCHAR(255) NOT NULL," in a CREATE TABLE, and
+	// "    ADD COLUMN sku VARCHAR(255) NOT NULL DEFAULT ''," in an ALTER TABLE
+	// written by projgen add field.
+	columnRe = regexp.MustCompile(`^\s+(?:ADD COLUMN )?([a-z][a-z0-9_]*) ([A-Z][A-Z0-9(), ]*?)( NOT NULL)?(?: DEFAULT .*?)?[,;]?$`)
 	fkRe     = regexp.MustCompile(`FOREIGN KEY \(([a-z0-9_]+)\) REFERENCES ([a-z0-9_]+) \(id\)`)
 )
 
-// readTable reads the columns a row of table needs from the migration
+var errNoMigration = errors.New("no migration creates the table")
+
+// migrationFiles returns the migration that creates table and those that
+// add columns to it, oldest first.
+func migrationFiles(dir string, java bool, table string) ([]string, error) {
+	folder, create, alter := filepath.Join(dir, "migrations"), "*_create_"+table+".up.sql", "*_add_*_to_"+table+".up.sql"
+	if java {
+		folder, create, alter = filepath.Join(dir, "src", "main", "resources", "db", "migration"), "V*__create_"+table+".sql", "V*__add_*_to_"+table+".sql"
+	}
+	creates, _ := filepath.Glob(filepath.Join(folder, create))
+	if len(creates) == 0 {
+		return nil, fmt.Errorf("%w %s (looked for %s)", errNoMigration, table, create)
+	}
+	slices.Sort(creates)
+	alters, _ := filepath.Glob(filepath.Join(folder, alter))
+	slices.Sort(alters)
+	return append(creates[len(creates)-1:], alters...), nil
+}
+
+// readTable reads the columns of table, in order, from the migrations
 // projgen wrote for it.
 func readTable(dir string, java bool, table string) ([]column, error) {
-	pattern := filepath.Join(dir, "migrations", "*_create_"+table+".up.sql")
-	if java {
-		pattern = filepath.Join(dir, "src", "main", "resources", "db", "migration", "V*__create_"+table+".sql")
-	}
-	files, _ := filepath.Glob(pattern)
-	if len(files) == 0 {
-		return nil, fmt.Errorf("no migration creates the %s table (looked for %s)", table, filepath.Base(pattern))
-	}
-	slices.Sort(files)
-	b, err := os.ReadFile(files[len(files)-1])
+	files, err := migrationFiles(dir, java, table)
 	if err != nil {
 		return nil, err
 	}
 	var cols []column
-	for _, l := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
-		if m := columnRe.FindStringSubmatch(l); m != nil && m[1] != "created_at" && m[1] != "updated_at" {
-			cols = append(cols, column{name: m[1], sqlType: m[2]})
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
 		}
-		if m := fkRe.FindStringSubmatch(l); m != nil {
-			for i := range cols {
-				if cols[i].name == m[1] {
-					cols[i].ref = m[2]
+		for _, l := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
+			if m := columnRe.FindStringSubmatch(l); m != nil && !slices.Contains([]string{"id", "created_at", "updated_at"}, m[1]) {
+				cols = append(cols, column{name: m[1], sqlType: m[2], nullable: m[3] == ""})
+			}
+			if m := fkRe.FindStringSubmatch(l); m != nil {
+				for i := range cols {
+					if cols[i].name == m[1] {
+						cols[i].ref = m[2]
+					}
 				}
 			}
 		}
@@ -158,6 +179,9 @@ func planSeeds(dir string, java, pg bool, tables []string) ([]Seed, error) {
 		s := Seed{Table: table, Var: seedVar(table)}
 		var names, goVals, javaVals []string
 		for _, c := range cols {
+			if c.nullable {
+				continue // optional refs stay NULL
+			}
 			names = append(names, c.name)
 			if c.ref != "" {
 				if err := visit(c.ref, append(path, table)); err != nil {

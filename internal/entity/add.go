@@ -122,10 +122,11 @@ func (d Data) HasOptionalRef() bool {
 
 // Result lists what Add did.
 type Result struct {
-	Created  []string // new files, relative to the project
-	Modified []string // existing files that were wired up
-	Skipped  []string // shared files that already existed
-	Manual   []string // wiring the developer must add by hand (no markers found)
+	Created   []string // new files, relative to the project
+	Modified  []string // existing files that were wired up
+	Skipped   []string // shared files that already existed
+	Manual    []string // wiring the developer must add by hand (no markers found)
+	Conflicts []string // AddField: files edited where the new fields go
 
 	AutoMigrate bool // the project applies migrations on start
 	Java        bool // the project is a Java (Spring Boot) project
@@ -180,14 +181,9 @@ func add(dir string, spec Spec, force bool, now time.Time, write bool) (Result, 
 			res.Skipped = append(res.Skipped, f.path)
 			continue
 		}
-		b, err := render(f.tmpl, d)
+		b, err := renderFile(dir, f, d)
 		if err != nil {
 			return res, err
-		}
-		if strings.HasSuffix(f.path, ".go") {
-			if b, err = imports.Process(full, b, &imports.Options{Comments: true, TabIndent: true, TabWidth: 8}); err != nil {
-				return res, fmt.Errorf("template %s produced invalid Go: %w", f.tmpl, err)
-			}
 		}
 		rendered[f.path] = b
 	}
@@ -499,6 +495,21 @@ func javaPlan(d Data, stamp string) []outFile {
 	return fs
 }
 
+// renderFile renders one planned file. Go files get their imports fixed and are formatted.
+func renderFile(dir string, f outFile, d Data) ([]byte, error) {
+	b, err := render(f.tmpl, d)
+	if err != nil {
+		return nil, err
+	}
+	if strings.HasSuffix(f.path, ".go") {
+		full := filepath.Join(dir, filepath.FromSlash(f.path))
+		if b, err = imports.Process(full, b, &imports.Options{Comments: true, TabIndent: true, TabWidth: 8}); err != nil {
+			return nil, fmt.Errorf("template %s produced invalid Go: %w", f.tmpl, err)
+		}
+	}
+	return b, nil
+}
+
 func render(name string, d Data) ([]byte, error) {
 	t, err := template.New("").Option("missingkey=error").ParseFS(templateFS, "templates/"+name, "templates/fake_repo.tmpl")
 	if err != nil {
@@ -537,17 +548,7 @@ func wiring(dir string, d Data) ([]edit, []string, error) {
 	} else {
 		routeLine = fmt.Sprintf("register%sRoutes(v1, d.%s, d.Logger)", d.E.Name, d.E.Plural)
 	}
-	repoArg := "conn"
-	if !d.HasDB {
-		repoArg = ""
-	}
-	// A ref is checked through the referred entity's service, which main.go
-	// has wired already because that entity was added first.
-	var lookups string
-	for _, r := range d.Lookups() {
-		lookups += ", deps." + r.Target.Plural
-	}
-	wireLine := fmt.Sprintf("deps.%s = %s.New%sService(%s.New%sRepository(%s)%s)", d.E.Plural, svc, d.E.Name, repo, d.E.Name, repoArg, lookups)
+	wireLine := wireLine(d)
 
 	var edits []edit
 	var manual []string
@@ -596,6 +597,22 @@ func wiring(dir string, d Data) ([]edit, []string, error) {
 		}
 	}
 	return edits, manual, nil
+}
+
+// wireLine constructs the entity's service in main.go.
+func wireLine(d Data) string {
+	repoArg := "conn"
+	if !d.HasDB {
+		repoArg = ""
+	}
+	// A ref is checked through the referred entity's service, which main.go
+	// has wired already because that entity was added first.
+	var lookups string
+	for _, r := range d.Lookups() {
+		lookups += ", deps." + r.Target.Plural
+	}
+	return fmt.Sprintf("deps.%s = %s.New%sService(%s.New%sRepository(%s)%s)",
+		d.E.Plural, d.P["service"].Name, d.E.Name, d.P["db"].Name, d.E.Name, repoArg, lookups)
 }
 
 // insertBefore inserts line above the line holding marker, with its indentation.

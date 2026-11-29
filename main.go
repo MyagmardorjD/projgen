@@ -112,6 +112,9 @@ Usage:
                         FIELD is name:type or name:type:required;
                         customer:ref (or owner:ref:User) refers to an existing entity;
                         add :optional to allow null, e.g. parent:ref:Category:optional
+  projgen add field ENTITY FIELD...
+                        add fields to an entity: an ALTER TABLE migration and the field in
+                        every file of the entity (your edits are kept); refs must be :optional
   projgen add extra NAME...
                         add extras (redis, auth, docker, ...) to the project in the current
                         folder; your edits and entities are kept (three-way merge with git)
@@ -140,6 +143,10 @@ Flags for new:
 Flags for add entity:
   --dir DIR       project folder (default: current folder)
   --force         overwrite files the entity already has
+
+Flags for add field:
+  --dir DIR       project folder (default: current folder)
+  --force         write files that conflict with your edits, with conflict markers
 
 Flags for add extra:
   --dir DIR       project folder (default: current folder)
@@ -322,8 +329,12 @@ func cmdAdd(args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "extra" {
 		return cmdAddExtra(args[1:], out)
 	}
+	if len(args) > 0 && args[0] == "field" {
+		return cmdAddField(args[1:], out)
+	}
 	if len(args) == 0 || args[0] != "entity" {
 		return errors.New(`usage: projgen add entity NAME FIELD... (e.g. projgen add entity Product name:string:required price:decimal)
+       projgen add field ENTITY FIELD... (e.g. projgen add field Product sku:string)
        projgen add extra NAME... (e.g. projgen add extra redis auth)`)
 	}
 	dir, force := ".", false
@@ -392,6 +403,75 @@ func cmdAdd(args []string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "  go test ./...")
 	return nil
+}
+
+func cmdAddField(args []string, out io.Writer) error {
+	dir, force := ".", false
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--force":
+			force = true
+		case a == "--dir" && i+1 < len(args):
+			dir = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--dir="):
+			dir = strings.TrimPrefix(a, "--dir=")
+		case strings.HasPrefix(a, "-"):
+			return fmt.Errorf("unknown flag %s", a)
+		default:
+			rest = append(rest, a)
+		}
+	}
+	if len(rest) < 2 {
+		return errors.New("usage: projgen add field ENTITY FIELD... (e.g. projgen add field Product sku:string)")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	res, err := entity.AddField(abs, rest[0], rest[1:], force, time.Now())
+	if err != nil && !(errors.Is(err, entity.ErrConflict) && force) {
+		if len(res.Conflicts) > 0 {
+			fmt.Fprintln(out, "Nothing was changed. These files were edited where the new fields go:")
+			for _, c := range res.Conflicts {
+				fmt.Fprintln(out, "  "+c)
+			}
+		}
+		return fmt.Errorf("%w\nfield types: %s", err, entity.TypeNames)
+	}
+	fmt.Fprintf(out, "Added %s to %s\n", strings.Join(rest[1:], " "), rest[0])
+	for _, f := range res.Created {
+		fmt.Fprintln(out, "  created  "+f)
+	}
+	for _, f := range res.Modified {
+		if slices.Contains(res.Conflicts, f) {
+			fmt.Fprintln(out, "  CONFLICT "+f+" (resolve the <<<<<<< project ... >>>>>>> projgen blocks)")
+			continue
+		}
+		fmt.Fprintln(out, "  updated  "+f)
+	}
+	for _, m := range res.Manual {
+		fmt.Fprintln(out, "by hand: "+m)
+	}
+	fmt.Fprintln(out, "\nNext steps:")
+	for _, f := range res.Created {
+		if strings.HasSuffix(f, ".down.sql") {
+			continue
+		}
+		if res.AutoMigrate {
+			fmt.Fprintf(out, "  %s is applied on the next start (MIGRATE_ON_START=true)\n", f)
+		} else {
+			fmt.Fprintf(out, "  apply the migration: %s\n", f)
+		}
+	}
+	if res.Java {
+		fmt.Fprintln(out, "  ./mvnw verify            (Windows: mvnw.cmd verify)")
+	} else {
+		fmt.Fprintln(out, "  go test ./...")
+	}
+	fmt.Fprintln(out, "  review the changes: git diff")
+	return err
 }
 
 func cmdAddExtra(args []string, out io.Writer) error {
