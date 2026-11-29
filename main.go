@@ -157,6 +157,12 @@ Flags for serve:
   --port N        port on 127.0.0.1 (default 8090)
   --no-browser    do not open the browser
   --offline       do not check official sources for newer versions
+
+Environment:
+  PROJGEN_GO_MODULE_PREFIX     default Go module prefix (default github.com/MyagmardorjD),
+                               e.g. gitlab.example.com/backend gives gitlab.example.com/backend/<name>
+  PROJGEN_JAVA_PACKAGE_PREFIX  default Java package prefix (default com.techpartners)
+  PROJGEN_PRESETS              team preset folders, separated like PATH
 `)
 }
 
@@ -177,6 +183,11 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	}
 	if *cfgPath != "" && *presetName != "" {
 		return errors.New("use either --config or --preset, not both")
+	}
+	if *cfgPath == "" {
+		if err := options.CheckPrefixes(); err != nil {
+			return err
+		}
 	}
 
 	var o options.Options

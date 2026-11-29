@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MyagmardorjD/projgen/internal/options"
 	"github.com/MyagmardorjD/projgen/internal/versions"
 )
 
@@ -156,6 +157,30 @@ func TestNew_PresetAndName(t *testing.T) {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("project.yaml missing %q:\n%s", want, b)
 		}
+	}
+}
+
+// A preset without a module prefix uses the one in the environment.
+func TestNew_ModulePrefixFromEnvironment(t *testing.T) {
+	home := fakeHome(t)
+	t.Setenv(options.GoPrefixEnv, "gitlab.example.com/backend")
+	args := []string{"new", "--preset", "go-minimal", "--name", "pay-api", "--offline", "--no-git", "--skip-tidy"}
+	var out bytes.Buffer
+	if err := run(args, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("run: %v\n%s", err, out.String())
+	}
+	b, err := os.ReadFile(filepath.Join(home, "source", "repos", "pay-api", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(b), "module gitlab.example.com/backend/pay-api\n") {
+		t.Errorf("go.mod:\n%s", b)
+	}
+
+	t.Setenv(options.GoPrefixEnv, "gitlab.example.com/back end")
+	err = run([]string{"new", "--preset", "go-minimal", "--name", "other", "--offline"}, strings.NewReader(""), &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), options.GoPrefixEnv) {
+		t.Fatalf("err = %v, want it to name %s", err, options.GoPrefixEnv)
 	}
 }
 

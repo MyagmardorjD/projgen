@@ -82,6 +82,8 @@ func TestValidate_ReportsAllProblems(t *testing.T) {
 }
 
 func TestDefaultModule(t *testing.T) {
+	t.Setenv(GoPrefixEnv, "")
+	t.Setenv(JavaPrefixEnv, "")
 	tests := []struct{ lang, name, want string }{
 		{"go", "order-service", "github.com/MyagmardorjD/order-service"},
 		{"java", "order-service", "com.techpartners.orderservice"},
@@ -98,5 +100,27 @@ func TestDefaultModule(t *testing.T) {
 				t.Errorf("default module invalid: %v", err)
 			}
 		}
+	}
+}
+
+func TestDefaultModule_FromEnvironment(t *testing.T) {
+	t.Setenv(GoPrefixEnv, "gitlab.example.com/backend/")
+	t.Setenv(JavaPrefixEnv, "mn.example.")
+	if got := DefaultModule("go", "pay-api"); got != "gitlab.example.com/backend/pay-api" {
+		t.Errorf("go = %s", got)
+	}
+	if got := DefaultModule("java", "pay-api"); got != "mn.example.payapi" {
+		t.Errorf("java = %s", got)
+	}
+	// A preset's prefix still wins.
+	if got := ModuleFor("go", "github.com/team", "pay-api"); got != "github.com/team/pay-api" {
+		t.Errorf("preset prefix = %s", got)
+	}
+	if err := CheckPrefixes(); err != nil {
+		t.Errorf("valid prefixes rejected: %v", err)
+	}
+	t.Setenv(JavaPrefixEnv, "com.example.class")
+	if err := CheckPrefixes(); err == nil || !strings.Contains(err.Error(), JavaPrefixEnv) {
+		t.Errorf("err = %v, want it to name %s", err, JavaPrefixEnv)
 	}
 }

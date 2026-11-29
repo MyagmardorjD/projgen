@@ -181,6 +181,22 @@ module_prefix: gitlab.techpartners.asia/backend   # module = <prefix>/<нэр>
 
 Багтай хуваалцахын тулд preset файлуудаа нэг git repo-д хийж, гишүүн бүр clone хийгээд `PROJGEN_PRESETS`-д тэр хавтсыг заана. Буруу preset файл байвал алгасаж, анхааруулга хэвлэнэ.
 
+### Module-ийн анхдагч угтвар
+
+Preset ашиглахгүй эсвэл preset-д `module_prefix` байхгүй үед module-ийн угтварыг орчны хувьсагчаас авна:
+
+| Хувьсагч | Анхдагч | Жишээ → `pay-api` |
+| --- | --- | --- |
+| `PROJGEN_GO_MODULE_PREFIX` | `github.com/MyagmardorjD` | `gitlab.example.com/backend` → `gitlab.example.com/backend/pay-api` |
+| `PROJGEN_JAVA_PACKAGE_PREFIX` | `com.techpartners` | `mn.example` → `mn.example.payapi` |
+
+```bash
+export PROJGEN_GO_MODULE_PREFIX=gitlab.example.com/backend   # ~/.bashrc, ~/.zshrc-д нэмнэ
+setx PROJGEN_GO_MODULE_PREFIX gitlab.example.com/backend     # Windows
+```
+
+Энэ нь `projgen new`-ийн асуултын анхдагч утга, `--preset NAME --name NAME`, вэб хуудасны module талбарт хэрэглэгдэнэ. Preset-ийн `module_prefix` үүнээс давамгайлна. Буруу угтвар (жишээ нь хоосон зай, Java-ийн түлхүүр үг) өгвөл `projgen new` юу ч асуухаас өмнө аль хувьсагч буруу болохыг хэлнэ.
+
 ## Entity нэмэх (CRUD)
 
 Үүссэн төслийн хавтсанд:
