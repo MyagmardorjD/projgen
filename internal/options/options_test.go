@@ -86,6 +86,8 @@ func TestDefaultModule(t *testing.T) {
 		{"go", "order-service", "github.com/MyagmardorjD/order-service"},
 		{"java", "order-service", "com.techpartners.orderservice"},
 		{"java", "2fa-api", "com.techpartners.app2faapi"},
+		{"java", "class", "com.techpartners.appclass"}, // a Java keyword
+		{"java", "new", "com.techpartners.appnew"},
 	}
 	for _, tt := range tests {
 		if got := DefaultModule(tt.lang, tt.name); got != tt.want {

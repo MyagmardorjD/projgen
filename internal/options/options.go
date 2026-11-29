@@ -99,8 +99,8 @@ func ModuleFor(language, prefix, name string) string {
 			prefix = "com.techpartners"
 		}
 		pkg := strings.ToLower(regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(name, ""))
-		if pkg == "" || pkg[0] >= '0' && pkg[0] <= '9' {
-			pkg = "app" + pkg
+		if pkg == "" || pkg[0] >= '0' && pkg[0] <= '9' || slices.Contains(javaWords, pkg) {
+			pkg = "app" + pkg // a package cannot start with a digit or be a keyword
 		}
 		return prefix + "." + pkg
 	}

@@ -17,6 +17,7 @@ on:
       - "internal/generator/**"
       - "internal/entity/**"
       - "internal/extra/**"
+      - "internal/merge/**"
       - "internal/versions/**"
       - ".github/workflows/e2e.yml"
 
@@ -45,6 +46,25 @@ jobs:
           PROJGEN_E2E_LATEST: "1"
           GITHUB_TOKEN: ${{ github.token }}
         run: go test -count=1 -run 'TestGenerated_BuildAndTest|TestAdded_BuildAndTest|TestAdd_BuildAndTest' -timeout 40m ./internal/generator ./internal/entity ./internal/extra
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # go test runs the seeds on every push; this searches for new inputs.
+      # A failure saves the input under testdata/fuzz: add it as a seed.
+      - name: Fuzz
+        run: |
+          go test -run '^$' -fuzz '^FuzzValidate$' -fuzztime 1m ./internal/generator
+          go test -run '^$' -fuzz '^FuzzRender$' -fuzztime 2m ./internal/generator
+          go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 1m ./internal/entity
+          go test -run '^$' -fuzz '^FuzzReadBack$' -fuzztime 3m ./internal/entity
+          go test -run '^$' -fuzz '^FuzzKeepInsertions$' -fuzztime 1m ./internal/merge
 
   database:
     runs-on: ubuntu-latest
@@ -160,7 +180,7 @@ jobs:
           go test -count=1 -run TestAddedJava_RealDatabase -v -timeout 20m ./internal/entity
 
   report:
-    needs: [generated, database, java]
+    needs: [generated, fuzz, database, java]
     if: failure() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

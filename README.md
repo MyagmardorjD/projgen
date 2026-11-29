@@ -336,6 +336,23 @@ go test ./...                          # хурдан тестүүд
 PROJGEN_E2E=1 go test ./internal/generator -run BuildAndTest -timeout 30m
 ```
 
+### Fuzz тест
+
+Хэрэглэгчийн оруулгыг уншдаг функцуудад fuzz тест бий. `go test ./...` тэдгээрийн seed-ийг ажиллуулна, e2e workflow 7 хоног бүр шинэ оролт хайна:
+
+| Тест | Шалгадаг зүйл |
+| --- | --- |
+| `FuzzValidate`, `FuzzRender` (`internal/generator`) | `Validate` хүлээж авсан сонголт бүр үүсч, Go файл бүр зөв Go байна; зөв нэр бүрийн анхдагч module зөв байна |
+| `FuzzParse` (`internal/entity`) | Entity, баганын нэр нь энгийн SQL нэр; талбарууд `String()`-ээр буцааж уншигдана |
+| `FuzzReadBack` (`internal/entity`) | `projgen add field`-ийн уншдаг талбарууд entity-г үүсгэсэн талбаруудтай ижил (Go, Java, DB-тэй, DB-гүй) |
+| `FuzzKeepInsertions` (`internal/merge`) | Зөрчил шийдэх нь мөр алдахгүй, шинээр зохиохгүй |
+
+```bash
+go test ./internal/entity -run '^$' -fuzz FuzzReadBack -fuzztime 1m
+```
+
+Алдаа олдвол оролт нь `testdata/fuzz/<Тест>/`-д хадгалагдана; засаад тэр файлыг commit хийвэл seed болж үлдэнэ.
+
 ### Snapshot (golden) тест
 
 `go test ./...` нь 6 хослолын (4 framework, 3 бүтэц, 3 DB, Go болон Java, бүх нэмэлт) төслийг үүсгэж, `Product`, `order_item` entity нэмээд файл бүрийг `internal/entity/testdata/golden/`-д хадгалсантай харьцуулна. Template өөрчлөгдвөл аль файлын аль мөр өөрчлөгдсөнийг шууд харуулна. Санаатай өөрчлөлт бол snapshot-оо шинэчлээд diff-ийг шалгаж commit хийнэ:
