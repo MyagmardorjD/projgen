@@ -3,7 +3,7 @@
 //	projgen new                       ask questions interactively
 //	projgen new --config project.yaml read choices from a file
 //	projgen list                      show supported options
-//	projgen add entity Product name:string:required price:float
+//	projgen add entity Product name:string:required price:decimal
 //	projgen serve                     pick options in the browser
 //	projgen update                    fetch latest technology versions
 //	projgen versions                  show the versions new projects will use
@@ -309,7 +309,7 @@ func cmdPreset(args []string, out io.Writer) error {
 
 func cmdAdd(args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] != "entity" {
-		return errors.New(`usage: projgen add entity NAME FIELD... (e.g. projgen add entity Product name:string:required price:float)`)
+		return errors.New(`usage: projgen add entity NAME FIELD... (e.g. projgen add entity Product name:string:required price:decimal)`)
 	}
 	dir, force := ".", false
 	var rest []string

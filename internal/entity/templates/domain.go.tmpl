@@ -39,6 +39,11 @@ func (in {{.E.Name}}Input) Validate() error {
 		errs = append(errs, errors.New("{{.JSON}} is required"))
 	}
 {{- end}}
+{{- if eq .Type "decimal"}}
+	if _, ok := {{$.E.Var}}Decimal(in.{{.Go}}); !ok {
+		errs = append(errs, errors.New("{{.JSON}} must be a number with at most 15 digits before the point and 4 after it"))
+	}
+{{- end}}
 {{- if eq .Type "string"}}
 	if utf8.RuneCountInString(in.{{.Go}}) > 255 {
 		errs = append(errs, errors.New("{{.JSON}} must be at most 255 characters"))
@@ -47,6 +52,47 @@ func (in {{.E.Name}}Input) Validate() error {
 {{- end}}
 	return errors.Join(errs...)
 }
+{{- if .HasDecimal}}
+
+// Normalize returns in with its decimals written as they are stored, with
+// four places: 9.5 becomes 9.5000. Call it after Validate.
+func (in {{.E.Name}}Input) Normalize() {{.E.Name}}Input {
+{{- range .Fields}}
+{{- if eq .Type "decimal"}}
+	in.{{.Go}}, _ = {{$.E.Var}}Decimal(in.{{.Go}})
+{{- end}}
+{{- end}}
+	return in
+}
+
+var {{.E.Var}}DecimalRe = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
+
+// {{.E.Var}}Decimal writes n with four decimal places, the scale of its
+// NUMERIC(19,4) column; an absent value is zero. ok is false for exponents
+// and for more than 15 digits before the point or 4 after it.
+func {{.E.Var}}Decimal(n json.Number) (_ json.Number, ok bool) {
+	s := string(n)
+	if s == "" {
+		return "0.0000", true
+	}
+	if !{{.E.Var}}DecimalRe.MatchString(s) {
+		return n, false
+	}
+	sign := ""
+	if s[0] == '-' {
+		sign, s = "-", s[1:]
+	}
+	whole, frac, _ := strings.Cut(s, ".")
+	frac = strings.TrimRight(frac, "0")
+	if len(whole) > 15 || len(frac) > 4 {
+		return n, false
+	}
+	if whole == "0" && frac == "" {
+		sign = "" // -0 is 0
+	}
+	return json.Number(sign + whole + "." + frac + strings.Repeat("0", 4-len(frac))), true
+}
+{{- end}}
 {{- if .Refs}}
 
 // {{.E.Name}}Filter narrows a list. A zero field matches every record.

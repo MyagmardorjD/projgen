@@ -9,7 +9,7 @@ import static org.mockito.Mockito.when;
 
 import {{.P.db.Name}}.InMemory{{.E.Name}}Repository;
 import {{.P.domain.Name}}.NotFoundException;
-{{- if or .FirstRequired .HasTime .Refs}}
+{{- if or .FirstRequired .HasTime .HasDecimal .Refs}}
 import {{.P.domain.Name}}.ValidationException;
 {{- end}}
 import {{.P.domain.Name}}.{{.E.Name}};
@@ -21,6 +21,9 @@ import {{.P.domain.Name}}.{{.E.Name}}Input;
 {{- range .Refs}}
 import {{$.P.domain.Name}}.{{.Target.Name}}Repository;
 {{- end}}
+{{- end}}
+{{- if .HasDecimal}}
+import java.math.BigDecimal;
 {{- end}}
 {{- if .HasTime}}
 import java.time.Instant;
@@ -76,6 +79,41 @@ class {{.E.Name}}ServiceTest {
         assertThatThrownBy(() -> service.create(in))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("{{.JSON}} is required");
+    }
+{{- end}}
+{{- end}}
+{{- range .Fields}}
+{{- if eq .Type "decimal"}}
+{{- $dec := .Name}}
+
+    @Test
+    void {{.Java}}IsExact() {
+        {{$.E.Name}}Input in = new {{$.E.Name}}Input({{range $i, $f := $.Fields}}{{if $i}}, {{end}}{{if eq $f.Name $dec}}new BigDecimal("0.10"){{else}}{{$f.JavaSample}}{{end}}{{end}});
+        assertThat(service.create(in).{{.Java}}()).isEqualTo(new BigDecimal("0.1000"));
+    }
+
+    @Test
+    void createRejectsImprecise{{.Go}}() {
+        {{$.E.Name}}Input in = new {{$.E.Name}}Input({{range $i, $f := $.Fields}}{{if $i}}, {{end}}{{if eq $f.Name $dec}}new BigDecimal("0.00001"){{else}}{{$f.JavaSample}}{{end}}{{end}});
+        assertThatThrownBy(() -> service.create(in))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("{{.JSON}} must be a number");
+    }
+
+    @Test
+    void createRejectsTooLarge{{.Go}}() {
+        {{$.E.Name}}Input in = new {{$.E.Name}}Input({{range $i, $f := $.Fields}}{{if $i}}, {{end}}{{if eq $f.Name $dec}}new BigDecimal("1234567890123456"){{else}}{{$f.JavaSample}}{{end}}{{end}});
+        assertThatThrownBy(() -> service.create(in))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("{{.JSON}} must be a number");
+    }
+
+    @Test
+    void createRejectsHugeExponent{{.Go}}() {
+        {{$.E.Name}}Input in = new {{$.E.Name}}Input({{range $i, $f := $.Fields}}{{if $i}}, {{end}}{{if eq $f.Name $dec}}new BigDecimal("1e999999999"){{else}}{{$f.JavaSample}}{{end}}{{end}});
+        assertThatThrownBy(() -> service.create(in))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("{{.JSON}} must be a number");
     }
 {{- end}}
 {{- end}}

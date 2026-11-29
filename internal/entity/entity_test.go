@@ -61,6 +61,8 @@ func TestParse(t *testing.T) {
 		{"automatic field", "Product", []string{"id:int64"}, "added automatically"},
 		{"keyword field", "Product", []string{"order:int"}, "SQL keyword"},
 		{"required on number", "Product", []string{"price:float:required"}, "string and text"},
+		{"decimal", "Product", []string{"amount:decimal"}, ""},
+		{"required on decimal", "Product", []string{"amount:decimal:required"}, "string and text"},
 		{"bad modifier", "Product", []string{"name:string:unique"}, "only modifier"},
 		{"duplicate field", "Product", []string{"name:string", "name:text"}, "twice"},
 	}
@@ -80,7 +82,7 @@ func TestParse(t *testing.T) {
 	}
 }
 
-var testFields = []string{"name:string:required", "description:text", "price:float", "stock:int",
+var testFields = []string{"name:string:required", "description:text", "price:float", "unit_price:decimal", "stock:int",
 	"weight:int64", "active:bool", "released_at:time"}
 
 // itemFields belong to a second entity that refers to Product.

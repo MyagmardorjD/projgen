@@ -186,10 +186,12 @@ module_prefix: gitlab.techpartners.asia/backend   # module = <prefix>/<нэр>
 Үүссэн төслийн хавтсанд:
 
 ```bash
-projgen add entity Product name:string:required description:text price:float stock:int active:bool released_at:time
+projgen add entity Product name:string:required description:text price:decimal weight:float stock:int active:bool released_at:time
 ```
 
-Go болон Java төсөлд ажиллана. Талбар нь `нэр:төрөл` эсвэл `нэр:төрөл:required` (required нь string, text-д). Төрлүүд: `string` (255 тэмдэгт), `text`, `int`, `int64`, `float`, `bool`, `time`, `ref` (доорхыг үз). `id`, `created_at`, `updated_at` автоматаар нэмэгдэнэ. Нэг секундэд хэд хэдэн entity нэмсэн ч migration-ий хувилбар давхцахгүй.
+Go болон Java төсөлд ажиллана. Талбар нь `нэр:төрөл` эсвэл `нэр:төрөл:required` (required нь string, text-д). Төрлүүд: `string` (255 тэмдэгт), `text`, `int`, `int64`, `float`, `decimal`, `bool`, `time`, `ref` (доорхыг үз). `id`, `created_at`, `updated_at` автоматаар нэмэгдэнэ. Нэг секундэд хэд хэдэн entity нэмсэн ч migration-ий хувилбар давхцахгүй.
+
+Мөнгөн дүнд `float` биш `decimal` хэрэглэнэ: `float` нь `0.1 + 0.2`-ийг яг хадгалж чаддаггүй. `decimal` нь `NUMERIC(19,4)` багана, Go-д `json.Number` (тоог текстээр нь хадгалдаг тул нэг ч орон алдагдахгүй, нэмэлт сан хэрэггүй), Java-д `BigDecimal` болно. Цэгээс өмнө 15 хүртэл, хойно 4 хүртэл орон авна. JSON-д тоо (`9.5`) эсвэл текст (`"9.5"`) хэлбэрээр хүлээж аваад, үргэлж 4 оронтой тоогоор (`9.5000`) буцаана. Илгээгээгүй бол `0.0000` болно. Орон хэтэрсэн эсвэл `1e3` хэлбэрийн утгыг `422`-оор татгалзана.
 
 `project.yaml`-аас хэл, бүтэц, framework, DB-г уншаад тухайн бүтэцт тохируулж үүсгэнэ. Go төсөлд:
 
@@ -225,7 +227,7 @@ Spring component scan хийдэг тул юу ч гараар холбох ша
 
 ```bash
 projgen add entity Customer name:string:required
-projgen add entity Order total:float customer:ref          # Customer-ийг заана
+projgen add entity Order total:decimal customer:ref          # Customer-ийг заана
 projgen add entity Post title:string author:ref:Person      # талбарын нэр entity-ийн нэрээс өөр бол
 ```
 

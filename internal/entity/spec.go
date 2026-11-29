@@ -13,7 +13,7 @@ import (
 // Field is one column of an entity.
 type Field struct {
 	Name     string // snake_case, as typed: "category_id"
-	Type     string // string | text | int | int64 | float | bool | time | ref
+	Type     string // string | text | int | int64 | float | decimal | bool | time | ref
 	Required bool   // strings must be non-empty
 	Ref      string // for ref: the entity referred to, as typed: "Customer"
 }
@@ -32,10 +32,10 @@ type Spec struct {
 	Fields []Field
 }
 
-var types = map[string]bool{"string": true, "text": true, "int": true, "int64": true, "float": true, "bool": true, "time": true, "ref": true}
+var types = map[string]bool{"string": true, "text": true, "int": true, "int64": true, "float": true, "decimal": true, "bool": true, "time": true, "ref": true}
 
 // TypeNames lists the supported field types for help text.
-const TypeNames = "string, text, int, int64, float, bool, time, ref"
+const TypeNames = "string, text, int, int64, float, decimal, bool, time, ref"
 
 var (
 	entityRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,40}$`)
