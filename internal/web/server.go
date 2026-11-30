@@ -99,6 +99,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/field", s.fieldAdd)
 	mux.HandleFunc("POST /api/extra/preview", s.extraPreview)
 	mux.HandleFunc("POST /api/extra", s.extraAdd)
+	mux.HandleFunc("POST /api/extra/remove/preview", s.extraRemovePreview)
+	mux.HandleFunc("POST /api/extra/remove", s.extraRemove)
 	mux.HandleFunc("POST /api/upgrade/preview", s.upgradePreview)
 	mux.HandleFunc("POST /api/upgrade", s.upgradeApply)
 	return s.guard(mux)
@@ -556,11 +558,16 @@ type extraAddRequest struct {
 	Force  bool     `json:"force"`
 }
 
-func (s *Server) extraPreview(w http.ResponseWriter, r *http.Request) { s.extra(w, r, false) }
-func (s *Server) extraAdd(w http.ResponseWriter, r *http.Request)     { s.extra(w, r, true) }
+func (s *Server) extraPreview(w http.ResponseWriter, r *http.Request) { s.extra(w, r, false, false) }
+func (s *Server) extraAdd(w http.ResponseWriter, r *http.Request)     { s.extra(w, r, true, false) }
+func (s *Server) extraRemovePreview(w http.ResponseWriter, r *http.Request) {
+	s.extra(w, r, false, true)
+}
+func (s *Server) extraRemove(w http.ResponseWriter, r *http.Request) { s.extra(w, r, true, true) }
 
-// extra adds extras to an existing project, like projgen add extra.
-func (s *Server) extra(w http.ResponseWriter, r *http.Request, write bool) {
+// extra adds extras to an existing project, or removes them, like projgen
+// add extra and projgen remove extra.
+func (s *Server) extra(w http.ResponseWriter, r *http.Request, write, remove bool) {
 	var req extraAddRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErrors(w, http.StatusBadRequest, errors.New("invalid request body"))
@@ -572,14 +579,20 @@ func (s *Server) extra(w http.ResponseWriter, r *http.Request, write bool) {
 		return
 	}
 	var res extra.Result
-	if write {
+	switch {
+	case remove && write:
+		res, err = extra.Remove(dir, req.Extras, s.current(), req.Force)
+	case remove:
+		res, err = extra.PreviewRemove(dir, req.Extras, s.current())
+	case write:
 		res, err = extra.Add(dir, req.Extras, s.current(), req.Force)
-	} else {
+	default:
 		res, err = extra.Preview(dir, req.Extras, s.current())
 	}
 	writeMerge(w, dir, err, extra.ErrConflict, map[string]any{
 		"created":      nonNil(res.Created),
 		"modified":     nonNil(res.Modified),
+		"removed":      nonNil(res.Removed),
 		"conflicts":    nonNil(res.Conflicts),
 		"manual":       []string{},
 		"notes":        nonNil(res.Notes),

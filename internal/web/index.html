@@ -184,6 +184,8 @@ details pre { font-family: var(--mono); font-size: 12px; background: var(--bg); 
       <h3 class="subhead">Нэмэлт</h3>
       <div class="grid" id="addExtras"></div>
       <div class="count hidden" id="addExtrasNone">Нэмэх нэмэлт алга, эсвэл эхлээд төслийн хавтсаа оруулна уу.</div>
+      <div class="count" style="margin-top:14px">Хасах (төсөлд байгаа нэмэлтүүд)</div>
+      <div class="grid" id="removeExtras" style="margin-top:6px"></div>
       <div class="msg warn hidden" id="extraConflict">Таны өөрчилсөн мөрүүдтэй зөрчилдөж байна.
         <label style="display:block;margin-top:6px"><input type="checkbox" id="extraForce"> Зөрчлийн тэмдэгтэй (<code>&lt;&lt;&lt;&lt;&lt;&lt;&lt; project</code>) бичих</label>
       </div>
@@ -191,6 +193,8 @@ details pre { font-family: var(--mono); font-size: 12px; background: var(--bg); 
       <div class="actions" style="margin-top:12px">
         <button type="button" class="primary" id="extraAddBtn">Нэмэлт нэмэх</button>
         <button type="button" id="extraPreviewBtn">Урьдчилан харах</button>
+        <button type="button" id="extraRemoveBtn">Сонгосныг хасах</button>
+        <button type="button" id="extraRemovePreviewBtn">Хасахыг урьдчилан харах</button>
       </div>
 
       <h3 class="subhead">Хувилбар шинэчлэх</h3>
@@ -527,11 +531,13 @@ function renderPresets(selected) {
 }
 
 // Shows what add field / add extra created, changed or would change.
-function mergeResult(data, added) {
+function mergeResult(data, added, removing = false) {
+  const done = removing ? 'Хасагдлаа' : 'Нэмэгдлээ';
   const box = el('div', { class: 'msg ok' },
-    el('div', {}, added ? 'Нэмэгдлээ. Дараа нь: ' + data.next : 'Дараах өөрчлөлт орно:'),
+    el('div', {}, added ? done + '. Дараа нь: ' + data.next : 'Дараах өөрчлөлт орно:'),
     ...fileList(added ? 'Үүссэн' : 'Үүсэх', data.created),
-    ...fileList(added ? 'Шинэчилсэн' : 'Шинэчлэх', data.modified));
+    ...fileList(added ? 'Шинэчилсэн' : 'Шинэчлэх', data.modified),
+    ...fileList(added ? 'Устгасан' : 'Устгах', data.removed || []));
   const out = [box];
   if (data.conflicts.length) out.push(el('div', { class: 'msg warn' }, ...fileList('Зөрчилтэй (гараар merge хийнэ)', data.conflicts)));
   if (data.manual.length) out.push(el('div', { class: 'msg warn' }, 'Гараар хийх:', el('pre', {}, data.manual.join('\n'))));
@@ -553,7 +559,7 @@ async function merge(kind, path, body, btnIds, forceId) {
       msg.replaceChildren(el('div', { class: 'msg err' }, el('ul', {}, ...data.errors.map((e) => el('li', {}, e)))));
       return;
     }
-    const out = mergeResult(data, added && (res.ok || $(forceId).checked));
+    const out = mergeResult(data, added && (res.ok || $(forceId).checked), path.includes('/remove'));
     if (res.status === 409) out.unshift(el('div', { class: 'msg err' }, data.errors.join(' ')));
     msg.replaceChildren(...out);
     if (added && kind === 'extra' && (res.ok || $(forceId).checked)) loadProject();
@@ -595,9 +601,10 @@ async function upgradeRequest(path) {
 }
 
 function extraRequest(path) {
-  const extras = [...document.querySelectorAll('input[name="addExtras"]:checked')].map((n) => n.value);
+  const group = path.includes('/remove') ? 'removeExtras' : 'addExtras';
+  const extras = [...document.querySelectorAll(`input[name="${group}"]:checked`)].map((n) => n.value);
   return merge('extra', path, { dir: $('projDir').value.trim(), extras, force: $('extraForce').checked },
-    ['extraAddBtn', 'extraPreviewBtn'], 'extraForce');
+    ['extraAddBtn', 'extraPreviewBtn', 'extraRemoveBtn', 'extraRemovePreviewBtn'], 'extraForce');
 }
 
 function fieldRequest(path) {
@@ -610,11 +617,12 @@ let projTimer = null;
 async function loadProject() {
   const dir = $('projDir').value.trim();
   const list = $('addExtras');
-  if (!dir) { list.replaceChildren(); $('projInfo').textContent = ''; $('addExtrasNone').classList.remove('hidden'); return; }
+  if (!dir) { list.replaceChildren(); $('removeExtras').replaceChildren(); $('projInfo').textContent = ''; $('addExtrasNone').classList.remove('hidden'); return; }
   const res = await api('/api/project', { dir });
   const data = await res.json();
   if (!res.ok) {
     list.replaceChildren();
+    $('removeExtras').replaceChildren();
     $('projInfo').textContent = data.errors.join(' ');
     $('addExtrasNone').classList.remove('hidden');
     return;
@@ -625,6 +633,7 @@ async function loadProject() {
     (o.extras && o.extras.length ? '; нэмэлтүүд: ' + o.extras.join(', ') : '');
   const addable = new Set(data.addable_extras);
   choices(list, 'addExtras', meta.extras.filter((c) => addable.has(c.value)), 'checkbox');
+  choices($('removeExtras'), 'removeExtras', meta.extras.filter((c) => (o.extras || []).includes(c.value)), 'checkbox');
   $('addExtrasNone').classList.toggle('hidden', addable.size > 0);
 }
 
@@ -720,6 +729,8 @@ async function init() {
   $('addNewField').addEventListener('click', () => $('newFields').append(fieldRow('', 'string', false, true)));
   $('extraAddBtn').addEventListener('click', () => extraRequest('/api/extra'));
   $('extraPreviewBtn').addEventListener('click', () => extraRequest('/api/extra/preview'));
+  $('extraRemoveBtn').addEventListener('click', () => extraRequest('/api/extra/remove'));
+  $('extraRemovePreviewBtn').addEventListener('click', () => extraRequest('/api/extra/remove/preview'));
   $('fieldAddBtn').addEventListener('click', () => fieldRequest('/api/field'));
   $('upgradeBtn').addEventListener('click', () => upgradeRequest('/api/upgrade'));
   $('upgradePreviewBtn').addEventListener('click', () => upgradeRequest('/api/upgrade/preview'));

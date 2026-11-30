@@ -322,7 +322,15 @@ Works for Go and Java projects. projgen renders the project twice with the same 
 
 Files are never deleted. Commit first, then review with `git diff`. `docker-compose` needs `docker`, so add them together (`projgen add extra docker docker-compose`). When you add `migrations` to a Java project, the JDBC repository tests generated earlier still create their tables from the migration scripts (they keep working). If you used to apply migrations by hand, mark them as applied, or set `MIGRATE_ON_START=false`, so they don't run again on start.
 
-Tests check that `projgen add extra` adds an extra exactly as a freshly generated project would have it: 6 Go and Java combinations, for every extra, with and without entities.
+To take extras out again:
+
+```bash
+projgen remove extra redis auth
+```
+
+The changes the extras made to shared files are merged out the same three-way way, so your edits and entities stay. Files only those extras generated (`internal/cache/`, `SecurityConfig.java`, …) are deleted if you didn't change them, and kept and listed if you did; folders left empty go too. `docker` can't be removed while `docker-compose` is there. Removing `migrations` from a Java project switches the entities' JDBC repository tests to set up their tables from the migration scripts, without Flyway. In Go projects, `go mod tidy` afterwards drops the modules no longer needed. The web UI's **Add to an existing project** card has remove buttons in its extras section.
+
+Tests check that `projgen add extra` adds an extra exactly as a freshly generated project would have it, and that `projgen remove extra` gives exactly the project generated without it: Go and Java (Maven and Gradle) combinations, for every extra, with and without entities.
 
 ## Technology versions
 

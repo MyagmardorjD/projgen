@@ -22,6 +22,7 @@ import (
 	"golang.org/x/mod/modfile"
 	"gopkg.in/yaml.v3"
 
+	"github.com/MyagmardorjD/projgen/internal/entity"
 	"github.com/MyagmardorjD/projgen/internal/generator"
 	"github.com/MyagmardorjD/projgen/internal/merge"
 	"github.com/MyagmardorjD/projgen/internal/options"
@@ -37,6 +38,7 @@ type Result struct {
 	Options   options.Options // the project's choices with the new extras
 	Created   []string        // new files
 	Modified  []string        // existing files the extra changed
+	Removed   []string        // Remove: files only the extra generated, deleted as they were unchanged
 	Conflicts []string        // files that need a manual merge
 	Notes     []string        // things the developer should know or do
 
@@ -48,16 +50,30 @@ type Result struct {
 // project.yaml projgen wrote. With force, conflicting files are written
 // with conflict markers (<<<<<<< project ... >>>>>>> projgen) to resolve by hand.
 func Add(dir string, names []string, v versions.Versions, force bool) (Result, error) {
-	return add(dir, names, v, force, true)
+	return change(dir, names, v, force, true, false)
 }
 
 // Preview reports what Add would create and change, and the files that
 // would conflict, without writing anything.
 func Preview(dir string, names []string, v versions.Versions) (Result, error) {
-	return add(dir, names, v, false, false)
+	return change(dir, names, v, false, false, false)
 }
 
-func add(dir string, names []string, v versions.Versions, force, write bool) (Result, error) {
+// Remove takes the extras out of the project at dir: the reverse of Add.
+// The changes the extras made to shared files are merged out, so edits are
+// kept, and the files only the extras generate are deleted when they are
+// unchanged; edited ones are kept and listed in Notes.
+func Remove(dir string, names []string, v versions.Versions, force bool) (Result, error) {
+	return change(dir, names, v, force, true, true)
+}
+
+// PreviewRemove reports what Remove would change and delete, without
+// writing anything.
+func PreviewRemove(dir string, names []string, v versions.Versions) (Result, error) {
+	return change(dir, names, v, false, false, true)
+}
+
+func change(dir string, names []string, v versions.Versions, force, write, remove bool) (Result, error) {
 	var res Result
 	old, err := ReadProject(dir)
 	if err != nil {
@@ -72,10 +88,15 @@ func add(dir string, names []string, v versions.Versions, force, write bool) (Re
 		switch {
 		case !slices.ContainsFunc(options.Extras, func(c options.Choice) bool { return c.Value == n }):
 			return res, fmt.Errorf("unknown extra %q; run projgen list to see them", n)
+		case remove && !slices.Contains(now.Extras, n):
+			return res, fmt.Errorf("the project does not have %s", n)
+		case remove:
+			now.Extras = slices.DeleteFunc(now.Extras, func(e string) bool { return e == n })
 		case slices.Contains(now.Extras, n):
 			return res, fmt.Errorf("the project already has %s", n)
+		default:
+			now.Extras = append(now.Extras, n)
 		}
-		now.Extras = append(now.Extras, n)
 	}
 	if err := now.Validate(); err != nil {
 		return res, err
@@ -92,8 +113,19 @@ func add(dir string, names []string, v versions.Versions, force, write bool) (Re
 	}
 	stamp := initStamp(dir)
 	base, next = restamp(base, stamp), restamp(next, stamp)
+	// The entities' files can depend on the extras too.
+	eb, en, err := entity.RenderEntities(dir, old, now)
+	if err != nil {
+		return res, fmt.Errorf("render the entities: %w", err)
+	}
+	for p, b := range eb {
+		if _, ok := base[p]; !ok {
+			base[p], next[p] = b, en[p]
+		}
+	}
 
 	writes := map[string][]byte{}
+	var deletes []string
 	all := map[string]bool{}
 	for p := range base {
 		all[p] = true
@@ -111,6 +143,11 @@ func add(dir string, names []string, v versions.Versions, force, write bool) (Re
 			return res, err
 		}
 		switch {
+		case !inNext && remove && onDisk && merge.SameText(cur, b):
+			deletes = append(deletes, p)
+			res.Removed = append(res.Removed, p)
+		case !inNext && remove && onDisk:
+			res.Notes = append(res.Notes, p+" was generated for the extra but you changed it, so it was kept; delete it if nothing uses it")
 		case !inNext:
 			if onDisk && bytes.Equal(cur, b) {
 				res.Notes = append(res.Notes, p+" is no longer generated; remove it if nothing uses it")
@@ -152,9 +189,15 @@ func add(dir string, names []string, v versions.Versions, force, write bool) (Re
 		}
 	}
 
-	if slices.Contains(names, "migrations") {
+	switch {
+	case slices.Contains(names, "migrations") && remove:
+		res.Notes = append(res.Notes, "migrations no longer run on start; apply new ones with your own tool")
+	case slices.Contains(names, "migrations"):
 		res.Notes = append(res.Notes, "migrations now run on start; if you applied them by hand before, "+
 			"mark them applied first or set MIGRATE_ON_START=false")
+	}
+	if remove && !res.Java {
+		res.Notes = append(res.Notes, "go mod tidy drops the modules the removed extras needed")
 	}
 	if !write {
 		return res, nil
@@ -175,6 +218,18 @@ func add(dir string, names []string, v versions.Versions, force, write bool) (Re
 		}
 		if err := os.WriteFile(full, b, 0o644); err != nil {
 			return res, err
+		}
+	}
+	for _, p := range deletes {
+		full := filepath.Join(dir, filepath.FromSlash(p))
+		if err := os.Remove(full); err != nil {
+			return res, err
+		}
+		// Folders the extra created and nothing else uses go too.
+		for d := filepath.Dir(full); d != dir && strings.HasPrefix(d, dir); d = filepath.Dir(d) {
+			if os.Remove(d) != nil {
+				break // not empty
+			}
 		}
 	}
 	if len(res.Conflicts) > 0 {
