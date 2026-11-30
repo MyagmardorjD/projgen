@@ -127,6 +127,7 @@ type Result struct {
 	Skipped   []string // shared files that already existed
 	Manual    []string // wiring the developer must add by hand (no markers found)
 	Conflicts []string // AddField: files edited where the new fields go
+	Notes     []string // things the developer should know, e.g. a rewritten migration
 
 	AutoMigrate bool            // the project applies migrations on start
 	Java        bool            // the project is a Java (Spring Boot) project
@@ -166,7 +167,13 @@ func add(dir string, spec Spec, force bool, now time.Time, write bool) (Result, 
 	if err != nil {
 		return res, err
 	}
-	files := plan(d, migrationStamp(dir, d.Java, now))
+	// Overwriting an entity rewrites its create migration in place; a new
+	// version would create the table a second time.
+	stamp := migrationStamp(dir, d.Java, now)
+	if old := createStamp(dir, d.Java, d.E.Table); old != "" {
+		stamp = old
+	}
+	files := plan(d, stamp)
 
 	for _, f := range files {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(f.path))); err == nil && !f.shared && !force {
@@ -197,6 +204,21 @@ func add(dir string, spec Spec, force bool, now time.Time, write bool) (Result, 
 		}
 	}
 	edits, manual = append(edits, refEdits...), append(manual, refManual...)
+
+	for _, f := range files {
+		b, ok := rendered[f.path]
+		if !ok || !strings.Contains(f.path, "_create_"+d.E.Table) || !strings.HasSuffix(f.path, ".sql") || strings.HasSuffix(f.path, ".down.sql") {
+			continue
+		}
+		if cur, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f.path))); err == nil && !bytes.Equal(cur, b) {
+			msg := f.path + " is rewritten with the new fields: a database that already applied it keeps the old table. " +
+				"Recreate that database, or keep the old migration and use projgen add field for new columns"
+			if d.Java {
+				msg += "; Flyway also refuses to start on the changed checksum until you run flyway repair"
+			}
+			res.Notes = append(res.Notes, msg)
+		}
+	}
 
 	res.AutoMigrate = o.HasExtra("migrations")
 	res.Java, res.Build = d.Java, generator.JavaBuild(o)
@@ -649,6 +671,23 @@ var (
 	goMigrationRe   = regexp.MustCompile(`^(\d{14})_`)
 	javaMigrationRe = regexp.MustCompile(`^V(\d{14})__`)
 )
+
+// createStamp returns the version of the table's create migration if the
+// project has one, or "".
+func createStamp(dir string, java bool, table string) string {
+	folder, re := "migrations", regexp.MustCompile(`^(\d{14})_create_`+regexp.QuoteMeta(table)+`\.up\.sql$`)
+	if java {
+		folder = filepath.Join("src", "main", "resources", "db", "migration")
+		re = regexp.MustCompile(`^V(\d{14})__create_` + regexp.QuoteMeta(table) + `\.sql$`)
+	}
+	entries, _ := os.ReadDir(filepath.Join(dir, folder)) // sorted by name, so the oldest first
+	for _, e := range entries {
+		if m := re.FindStringSubmatch(e.Name()); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
 
 // migrationStamp returns the version for a new migration: now, or one second
 // after the newest existing migration when that is not older, so entities

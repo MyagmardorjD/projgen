@@ -3,16 +3,21 @@ package com.techpartners.shop.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 
 /**
  * Starts the application against TEST_DATABASE_URL (a JDBC URL, with
  * TEST_DATABASE_USER and TEST_DATABASE_PASSWORD) so Flyway applies every
- * migration to a real database. Use a throwaway database. Skipped when the
- * variable is not set.
+ * migration to a real database. Use a throwaway database: one that holds
+ * another project's (or an older) migration history is wiped and migrated
+ * again. Skipped when the variable is not set.
  * Only the database is real: the other settings the application needs are
  * test values, so nothing but the TEST_DATABASE_* variables is required.
  * Redis connects lazily, so its unreachable URL is never used.
@@ -22,6 +27,7 @@ import org.springframework.boot.test.context.SpringBootTest;
         "spring.datasource.url=${TEST_DATABASE_URL}",
         "spring.datasource.username=${TEST_DATABASE_USER:}",
         "spring.datasource.password=${TEST_DATABASE_PASSWORD:}",
+        "spring.flyway.clean-disabled=false",
         "app.jwt.secret=test-secret-0123456789-0123456789",
         "spring.data.redis.url=redis://127.0.0.1:1",
 })
@@ -34,5 +40,22 @@ class MigrationTests {
     void allMigrationsApplied() {
         assertThat(flyway.info().applied()).isNotEmpty();
         assertThat(flyway.info().pending()).isEmpty();
+    }
+
+    /** Cleans a test database whose migration history does not match, then migrates it again. */
+    @TestConfiguration
+    static class CleanMismatchedDatabase {
+
+        @Bean
+        FlywayMigrationStrategy cleanOnMismatch() {
+            return flyway -> {
+                try {
+                    flyway.migrate();
+                } catch (FlywayException e) {
+                    flyway.clean();
+                    flyway.migrate();
+                }
+            };
+        }
     }
 }

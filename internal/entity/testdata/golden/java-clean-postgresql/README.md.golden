@@ -105,7 +105,8 @@ export SONAR_HOST_URL=https://sonarqube.example.com SONAR_TOKEN=...   # your tok
 Flyway applies `src/main/resources/db/migration/V<n>__<name>.sql` on start, in version order,
 and records them in `flyway_schema_history`. Add a new file for every change; never edit an applied one.
 
-Test them against a throwaway database:
+Test them against a throwaway database (the tests wipe it when it holds another project's or an
+older migration history):
 
 ```bash
 TEST_DATABASE_URL=jdbc:... TEST_DATABASE_USER=... TEST_DATABASE_PASSWORD=... ./mvnw verify

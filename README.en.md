@@ -236,7 +236,7 @@ In Java (Spring Boot) projects:
 | domain `NotFoundException.java`, `ValidationException.java` | Created once for all entities |
 | service `ProductService.java` + test | Business rules, paging (default 20, at most 100) |
 | repository `JdbcProductRepository.java` | PostgreSQL/MySQL with `JdbcClient`, or `InMemoryProductRepository` without a database |
-| repository `JdbcProductRepositoryTest.java` | With `TEST_DATABASE_URL` (JDBC), checks CRUD on a real database |
+| repository `JdbcProductRepositoryTest.java` | With `TEST_DATABASE_URL` (JDBC), checks CRUD on a real database. A database that holds another project's (or an older) migration history is cleaned with Flyway and migrated again, so point it only at a test database |
 | web `ProductController.java` + MockMvc test | The same endpoints as Go |
 | web `EntityExceptionHandler.java` | Returns `404` / `422` / `400` ahead of `ApiExceptionHandler` |
 | `db/migration/V<date>__create_products.sql` | Flyway migration (applied on start with `migrations`) |

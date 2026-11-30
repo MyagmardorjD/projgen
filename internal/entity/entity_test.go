@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -296,5 +297,57 @@ func TestPreview_WritesNothing(t *testing.T) {
 	after, _ := os.ReadFile(filepath.Join(dir, "cmd", "server", "main.go"))
 	if string(before) != string(after) {
 		t.Error("preview changed main.go")
+	}
+}
+
+// Overwriting an entity rewrites its create migration in place instead of
+// adding a second one, which would create the table twice.
+func TestAdd_ForceKeepsOneCreateMigration(t *testing.T) {
+	for _, o := range []options.Options{combos()[0], javaCombos()[0]} {
+		t.Run(o.Language, func(t *testing.T) {
+			dir := newProject(t, o)
+			glob := filepath.Join(dir, "migrations", "*_create_products.*.sql")
+			if o.Language == "java" {
+				glob = filepath.Join(dir, "src", "main", "resources", "db", "migration", "V*__create_products.sql")
+			}
+			mustAdd(t, dir, "Product", testFields)
+			before, _ := filepath.Glob(glob)
+			if len(before) == 0 {
+				t.Fatal("no create migration")
+			}
+
+			// Later, so a new version would differ from the first.
+			later := time.Now().Add(time.Hour)
+			spec, _ := Parse("Product", testFields)
+			res, err := Add(dir, spec, true, later)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after, _ := filepath.Glob(glob); !slices.Equal(after, before) {
+				t.Errorf("create migrations = %v, want still %v", after, before)
+			}
+			if len(res.Notes) != 0 {
+				t.Errorf("same fields, notes = %v", res.Notes)
+			}
+
+			spec, _ = Parse("Product", append(slices.Clone(testFields), "barcode:string"))
+			if res, err = Add(dir, spec, true, later); err != nil {
+				t.Fatal(err)
+			}
+			after, _ := filepath.Glob(glob)
+			if !slices.Equal(after, before) {
+				t.Errorf("create migrations = %v, want still %v", after, before)
+			}
+			up := after[0]
+			if o.Language == "go" {
+				up = after[len(after)-1] // .up.sql sorts after .down.sql
+			}
+			if b, _ := os.ReadFile(up); !strings.Contains(string(b), "barcode") {
+				t.Errorf("%s was not rewritten with the new field:\n%s", up, b)
+			}
+			if len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "already applied") {
+				t.Errorf("notes = %v, want one about databases that applied the old migration", res.Notes)
+			}
+		})
 	}
 }

@@ -236,7 +236,7 @@ Java (Spring Boot) төсөлд:
 | domain `NotFoundException.java`, `ValidationException.java` | Бүх entity-д нэг удаа үүснэ |
 | service `ProductService.java` + тест | Бизнес дүрэм, хуудаслалт (анхдагч 20, дээд тал 100) |
 | repository `JdbcProductRepository.java` | `JdbcClient`-ээр PostgreSQL/MySQL, DB-гүй бол `InMemoryProductRepository` |
-| repository `JdbcProductRepositoryTest.java` | `TEST_DATABASE_URL` (JDBC) өгвөл жинхэнэ DB дээр CRUD шалгана |
+| repository `JdbcProductRepositoryTest.java` | `TEST_DATABASE_URL` (JDBC) өгвөл жинхэнэ DB дээр CRUD шалгана. Тэр DB-д өөр төслийн (эсвэл хуучин) migration түүх байвал Flyway-ээр цэвэрлээд дахин migrate хийнэ, тиймээс зөвхөн тестийн DB заана |
 | web `ProductController.java` + MockMvc тест | Go-тай ижил endpoint-ууд |
 | web `EntityExceptionHandler.java` | `404` / `422` / `400` хариуг `ApiExceptionHandler`-ээс өмнө буцаана |
 | `db/migration/V<огноо>__create_products.sql` | Flyway migration (`migrations` сонгосон бол асахдаа автоматаар) |

@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.util.Objects;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -21,7 +22,8 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 /**
  * Runs the repository against TEST_DATABASE_URL (a JDBC URL, with
  * TEST_DATABASE_USER and TEST_DATABASE_PASSWORD). Use a throwaway database:
- * the products table is migrated by Flyway and emptied. Skipped when the variable is not set.
+ * the products table is migrated by Flyway and emptied, and a database with another
+ * migration history is wiped first. Skipped when the variable is not set.
  */
 @EnabledIfEnvironmentVariable(named = "TEST_DATABASE_URL", matches = ".+")
 class JdbcProductRepositoryTest {
@@ -34,9 +36,24 @@ class JdbcProductRepositoryTest {
                 Objects.requireNonNullElse(System.getenv("TEST_DATABASE_USER"), ""),
                 Objects.requireNonNullElse(System.getenv("TEST_DATABASE_PASSWORD"), ""));
         JdbcClient jdbc = JdbcClient.create(ds);
-        Flyway.configure().dataSource(ds).load().migrate();
+        migrate(ds);
         jdbc.sql("DELETE FROM products").update();
         repo = new JdbcProductRepository(jdbc);
+    }
+
+    /**
+     * Applies the migrations. A database that holds another project's (or an
+     * older) migration history fails Flyway's validation, so it is cleaned and
+     * migrated again: TEST_DATABASE_URL must be a throwaway database.
+     */
+    private static void migrate(DataSource ds) {
+        Flyway flyway = Flyway.configure().dataSource(ds).cleanDisabled(false).load();
+        try {
+            flyway.migrate();
+        } catch (FlywayException e) {
+            flyway.clean();
+            flyway.migrate();
+        }
     }
 
     private static ProductInput sample() {

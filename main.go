@@ -398,6 +398,9 @@ func cmdAdd(args []string, out io.Writer) error {
 			fmt.Fprintln(out, "  "+m)
 		}
 	}
+	for _, n := range res.Notes {
+		fmt.Fprintln(out, "note: "+n)
+	}
 	fmt.Fprintln(out, "\nNext steps:")
 	for _, f := range res.Created {
 		if !strings.HasSuffix(f, ".up.sql") && !strings.HasPrefix(f, "src/main/resources/db/migration/") {
