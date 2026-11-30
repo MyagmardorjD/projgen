@@ -35,6 +35,7 @@ import (
 	"github.com/MyagmardorjD/projgen/internal/options"
 	"github.com/MyagmardorjD/projgen/internal/preset"
 	"github.com/MyagmardorjD/projgen/internal/prompt"
+	"github.com/MyagmardorjD/projgen/internal/upgrade"
 	"github.com/MyagmardorjD/projgen/internal/versions"
 	"github.com/MyagmardorjD/projgen/internal/web"
 )
@@ -89,6 +90,8 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return cmdServe(args[1:], out)
 	case "update":
 		return cmdUpdate(out)
+	case "upgrade":
+		return cmdUpgrade(args[1:], out)
 	case "versions":
 		cmdVersions(out)
 		return nil
@@ -124,6 +127,10 @@ Usage:
   projgen serve         open the web UI to pick options, download a ZIP or create locally
   projgen list          show supported languages, frameworks, architectures, databases, extras
   projgen update        fetch the latest versions from official sources
+  projgen upgrade [--dry-run]
+                        raise the project in the current folder to those versions
+                        (go.mod, Dockerfile, CI, pom.xml / build.gradle.kts, wrappers);
+                        only version lines change, and never to an older version
   projgen versions      show the versions new projects will use
   projgen version [--offline]
                         show the version and whether a newer release exists
@@ -151,6 +158,11 @@ Flags for add field:
 Flags for add extra:
   --dir DIR       project folder (default: current folder)
   --force         write files that conflict with your edits, with conflict markers
+  --offline       do not check official sources for newer versions
+
+Flags for upgrade:
+  --dir DIR       project folder (default: current folder)
+  --dry-run       list the changes without writing them
   --offline       do not check official sources for newer versions
 
 Flags for serve:
@@ -487,6 +499,67 @@ func cmdAddField(args []string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "  review the changes: git diff")
 	return err
+}
+
+func cmdUpgrade(args []string, out io.Writer) error {
+	dir, dryRun, offline := ".", false, false
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--dry-run":
+			dryRun = true
+		case a == "--offline":
+			offline = true
+		case a == "--dir" && i+1 < len(args):
+			dir = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--dir="):
+			dir = strings.TrimPrefix(a, "--dir=")
+		default:
+			return fmt.Errorf("unknown argument %s; usage: projgen upgrade [--dir DIR] [--dry-run] [--offline]", a)
+		}
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	res, err := upgrade.Upgrade(abs, currentVersions(out, offline), !dryRun)
+	if err != nil {
+		return err
+	}
+	if len(res.Changes) == 0 {
+		fmt.Fprintf(out, "%s already uses the newest versions projgen knows (projgen update checks for newer ones).\n", abs)
+	} else {
+		verb := "Upgraded"
+		if dryRun {
+			verb = "Would upgrade"
+		}
+		fmt.Fprintf(out, "%s %s:\n", verb, abs)
+		for _, f := range res.Files() {
+			fmt.Fprintln(out, "  "+f)
+			for _, c := range res.Changes {
+				if c.File == f {
+					fmt.Fprintln(out, "      "+c.String())
+				}
+			}
+		}
+	}
+	if len(res.Skipped) > 0 {
+		fmt.Fprintln(out, "\nThese version lines were changed in the project, so they were left alone:")
+		for _, s := range res.Skipped {
+			fmt.Fprintln(out, "  "+s)
+		}
+	}
+	if len(res.Changes) == 0 || dryRun {
+		return nil
+	}
+	fmt.Fprintln(out, "\nNext steps (review with git diff; a new major version may need code changes):")
+	if res.Java {
+		fmt.Fprintln(out, javaTestLine(res.Build))
+	} else {
+		fmt.Fprintln(out, "  go mod tidy")
+		fmt.Fprintln(out, "  go test ./...")
+	}
+	return nil
 }
 
 func cmdAddExtra(args []string, out io.Writer) error {

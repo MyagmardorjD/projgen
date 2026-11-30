@@ -36,6 +36,7 @@ import (
 	"github.com/MyagmardorjD/projgen/internal/options"
 	"github.com/MyagmardorjD/projgen/internal/preset"
 	"github.com/MyagmardorjD/projgen/internal/prompt"
+	"github.com/MyagmardorjD/projgen/internal/upgrade"
 	"github.com/MyagmardorjD/projgen/internal/versions"
 )
 
@@ -98,6 +99,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/field", s.fieldAdd)
 	mux.HandleFunc("POST /api/extra/preview", s.extraPreview)
 	mux.HandleFunc("POST /api/extra", s.extraAdd)
+	mux.HandleFunc("POST /api/upgrade/preview", s.upgradePreview)
+	mux.HandleFunc("POST /api/upgrade", s.upgradeApply)
 	return s.guard(mux)
 }
 
@@ -583,6 +586,40 @@ func (s *Server) extra(w http.ResponseWriter, r *http.Request, write bool) {
 		"auto_migrate": false,
 		"java":         res.Java,
 		"next":         nextStep(res.Java, res.Build, true),
+	})
+}
+
+func (s *Server) upgradePreview(w http.ResponseWriter, r *http.Request) { s.upgrade(w, r, false) }
+func (s *Server) upgradeApply(w http.ResponseWriter, r *http.Request)   { s.upgrade(w, r, true) }
+
+// upgrade raises the project's versions, like projgen upgrade.
+func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, write bool) {
+	var req struct {
+		Dir string `json:"dir"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErrors(w, http.StatusBadRequest, errors.New("invalid request body"))
+		return
+	}
+	dir, err := projectDir(req.Dir)
+	if err != nil {
+		writeErrors(w, http.StatusBadRequest, err)
+		return
+	}
+	res, err := upgrade.Upgrade(dir, s.current(), write)
+	if err != nil {
+		writeErrors(w, http.StatusBadRequest, err)
+		return
+	}
+	changes := res.Changes
+	if changes == nil {
+		changes = []upgrade.Change{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"dir":     dir,
+		"changes": changes,
+		"skipped": nonNil(res.Skipped),
+		"next":    nextStep(res.Java, res.Build, true),
 	})
 }
 

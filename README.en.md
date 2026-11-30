@@ -64,7 +64,7 @@ This opens `http://127.0.0.1:8090` in the browser. The page is in Mongolian; the
 3. Or click **Download ZIP** (*ZIP татах*) to get an archive.
 4. **Update** (*Шинэчлэх*) checks the official sources for newer technology versions again.
 5. In **Add entity** (*Entity нэмэх*), enter the project folder, the entity name and its fields (name, type, required; for a `ref`, the entity it refers to and optional). **Preview** (*Урьдчилан харах*) shows what would be created or changed without writing anything; **Add entity** writes it, the same as `projgen add entity` (Go and Java). After you create a project, its folder is filled in for you.
-6. In **Add to an existing project** (*Байгаа төсөлд нэмэх*), enter the project folder to see its choices and the extras it can still add. **Extras** (*Нэмэлт*) works like `projgen add extra`, and **Add fields to an entity** (*Entity-д талбар нэмэх*) like `projgen add field` (a ref field takes the entity it refers to and `optional`). **Preview** shows what would be created or changed, and which files would conflict, without writing anything. On a conflict nothing is written unless you allow writing with conflict markers.
+6. In **Add to an existing project** (*Байгаа төсөлд нэмэх*), enter the project folder to see its choices and the extras it can still add. **Extras** (*Нэмэлт*) works like `projgen add extra`, and **Add fields to an entity** (*Entity-д талбар нэмэх*) like `projgen add field` (a ref field takes the entity it refers to and `optional`). **Upgrade versions** (*Хувилбар шинэчлэх*) works like `projgen upgrade`. **Preview** shows what would be created or changed, and which files would conflict, without writing anything. On a conflict nothing is written unless you allow writing with conflict markers.
 
 The server listens on `127.0.0.1` only. Every request must carry the token embedded in the page and the right Host, so other websites can't make it write files to your disk. Flags: `--port`, `--no-browser`, `--offline`.
 
@@ -347,6 +347,24 @@ projgen new --offline   # don't check; use the saved versions
 ```
 
 `projgen new` checks automatically when the saved versions are older than 24 hours. They are saved in `versions.json` in the config folder (Windows: `%APPDATA%\projgen`, macOS: `~/Library/Application Support/projgen`, Linux: `~/.config/projgen`). Without internet access, projgen uses the saved versions or the ones built into the binary and prints a warning.
+
+### Upgrading an existing project (`projgen upgrade`)
+
+Moves a project generated earlier to these versions:
+
+```bash
+projgen upgrade --dry-run    # only lists the changes
+projgen upgrade              # updates go.mod, Dockerfile, docker-compose, CI, pom.xml / build.gradle.kts and the wrappers
+```
+
+projgen renders the project with a unique placeholder for each version and turns every line holding one into a pattern (for example `FROM golang:(…)-alpine AS build`). Lines of the project's files that match a pattern get the newer version. So:
+
+- Only version lines change; your edits, entities and other lines are left alone. A generic line such as `<version>0.1.0</version>` in `pom.xml` is told apart by the line before it (`spring-boot-starter-parent`).
+- Versions never go down (`go 1.27.3` is not older than `1.27`), and never to a pre-release.
+- A version line you changed (a `FROM` with another image, say) is left as is and listed.
+- It doesn't need to know which versions the project started with, so it works on projects from older projgen releases too. CRLF line endings are kept.
+
+Then run `go mod tidy && go test ./...` (Java: `./mvnw verify` or `./gradlew build`). A new major version may need code changes, so review with `git diff`. The web UI has an **Upgrade versions** (*Хувилбар шинэчлэх*) section in **Add to an existing project**.
 
 ## Adding a framework
 

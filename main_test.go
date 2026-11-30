@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -312,5 +313,41 @@ func TestNew_JavaGradle(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "pom.xml")); err == nil {
 		t.Error("a Gradle project has pom.xml")
+	}
+}
+
+func TestUpgrade(t *testing.T) {
+	fakeHome(t)
+	dir := filepath.Join(t.TempDir(), "demo-api")
+	if err := run([]string{"new", "--config", writeConfig(t), "--out", dir, "--offline", "--skip-tidy", "--no-git"}, strings.NewReader(""), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	gomod := filepath.Join(dir, "go.mod")
+	b, _ := os.ReadFile(gomod)
+	old := regexp.MustCompile(`(?m)^go \S+$`).ReplaceAll(b, []byte("go 1.20"))
+	os.WriteFile(gomod, old, 0o644)
+
+	var out bytes.Buffer
+	if err := run([]string{"upgrade", "--dir", dir, "--dry-run", "--offline"}, strings.NewReader(""), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Would upgrade") || !strings.Contains(out.String(), "go 1.20 → ") {
+		t.Errorf("dry run output:\n%s", out.String())
+	}
+	if b, _ := os.ReadFile(gomod); !bytes.Equal(b, old) {
+		t.Error("dry run changed go.mod")
+	}
+
+	out.Reset()
+	if err := run([]string{"upgrade", "--dir", dir, "--offline"}, strings.NewReader(""), &out); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(gomod); bytes.Contains(b, []byte("go 1.20\n")) || !strings.Contains(out.String(), "go mod tidy") {
+		t.Errorf("go.mod:\n%s\noutput:\n%s", b, out.String())
+	}
+	out.Reset()
+	run([]string{"upgrade", "--dir", dir, "--offline"}, strings.NewReader(""), &out)
+	if !strings.Contains(out.String(), "already uses the newest versions") {
+		t.Errorf("second upgrade:\n%s", out.String())
 	}
 }

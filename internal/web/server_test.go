@@ -544,3 +544,40 @@ func TestField(t *testing.T) {
 		t.Error("written despite the conflict")
 	}
 }
+
+func TestUpgrade(t *testing.T) {
+	e := newEnv(t)
+	parent := t.TempDir()
+	if r := e.post("/api/create", validReq(parent)); r.StatusCode != http.StatusOK {
+		t.Fatalf("create status = %d", r.StatusCode)
+	}
+	dir := filepath.Join(parent, "web-api")
+	docker := filepath.Join(dir, "Dockerfile")
+	b, _ := os.ReadFile(docker)
+	old := regexp.MustCompile(`golang:[0-9.]+-alpine`).ReplaceAll(b, []byte("golang:1.20-alpine"))
+	if bytes.Equal(old, b) {
+		t.Fatalf("no golang image in the Dockerfile:\n%s", b)
+	}
+	os.WriteFile(docker, old, 0o644)
+
+	type result struct {
+		Changes []struct{ File, Name, From, To string }
+		Skipped []string
+		Next    string
+	}
+	r := e.post("/api/upgrade/preview", map[string]any{"dir": dir})
+	got := decodeBody[result](t, r)
+	if r.StatusCode != http.StatusOK || len(got.Changes) != 1 || got.Changes[0].File != "Dockerfile" || got.Changes[0].From != "1.20" {
+		t.Fatalf("preview: status = %d, %+v", r.StatusCode, got)
+	}
+	if b, _ := os.ReadFile(docker); !bytes.Equal(b, old) {
+		t.Error("preview changed the Dockerfile")
+	}
+	r = e.post("/api/upgrade", map[string]any{"dir": dir})
+	if got := decodeBody[result](t, r); r.StatusCode != http.StatusOK || len(got.Changes) != 1 {
+		t.Fatalf("upgrade: status = %d, %+v", r.StatusCode, got)
+	}
+	if b, _ := os.ReadFile(docker); bytes.Contains(b, []byte("golang:1.20-alpine")) {
+		t.Error("Dockerfile not upgraded")
+	}
+}
