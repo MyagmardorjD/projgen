@@ -193,6 +193,14 @@ details pre { font-family: var(--mono); font-size: 12px; background: var(--bg); 
         <button type="button" id="extraPreviewBtn">Урьдчилан харах</button>
       </div>
 
+      <h3 class="subhead">Хувилбар шинэчлэх</h3>
+      <p class="count" style="margin:0 0 8px">go.mod, Dockerfile, CI, pom.xml / build.gradle.kts-ийн хувилбарыг дээд "Технологийн хувилбарууд" руу өргөнө (<code>projgen upgrade</code>). Зөвхөн хувилбарын мөр өөрчлөгдөнө, хэзээ ч бууруулахгүй.</p>
+      <div id="upgradeMsg"></div>
+      <div class="actions" style="margin-top:12px">
+        <button type="button" class="primary" id="upgradeBtn">Шинэчлэх</button>
+        <button type="button" id="upgradePreviewBtn">Урьдчилан харах</button>
+      </div>
+
       <h3 class="subhead">Entity-д талбар нэмэх</h3>
       <label class="field"><span>Entity-ийн нэр</span><input type="text" id="fieldEntity" placeholder="Product" spellcheck="false"></label>
       <span class="count">Шинэ талбарууд (ALTER TABLE migration үүснэ; ref заавал биш байна)</span>
@@ -556,6 +564,36 @@ async function merge(kind, path, body, btnIds, forceId) {
   }
 }
 
+async function upgradeRequest(path) {
+  const btns = ['upgradeBtn', 'upgradePreviewBtn'].map($);
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    const res = await api(path, { dir: $('projDir').value.trim() });
+    const data = await res.json();
+    if (!res.ok) {
+      $('upgradeMsg').replaceChildren(el('div', { class: 'msg err' }, el('ul', {}, ...data.errors.map((e) => el('li', {}, e)))));
+      return;
+    }
+    const added = path === '/api/upgrade';
+    const out = [];
+    if (!data.changes.length) {
+      out.push(el('div', { class: 'msg ok' }, 'Хамгийн сүүлийн хувилбаруудыг ашиглаж байна.'));
+    } else {
+      const files = [...new Set(data.changes.map((c) => c.file))];
+      out.push(el('div', { class: 'msg ok' },
+        el('div', {}, added ? 'Шинэчлэгдлээ. Дараа нь: ' + data.next : 'Дараах хувилбарууд өөрчлөгдөнө:'),
+        ...files.flatMap((f) => [el('b', {}, f), el('ul', { class: 'filelist' },
+          ...data.changes.filter((c) => c.file === f).map((c) => el('li', {}, `${c.name} ${c.from} → ${c.to}`)))])));
+    }
+    if (data.skipped.length) out.push(el('div', { class: 'msg warn' }, ...fileList('Та өөрчилсөн тул хөндөөгүй мөрүүд', data.skipped)));
+    $('upgradeMsg').replaceChildren(...out);
+  } catch (e) {
+    $('upgradeMsg').replaceChildren(el('div', { class: 'msg err' }, String(e)));
+  } finally {
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
 function extraRequest(path) {
   const extras = [...document.querySelectorAll('input[name="addExtras"]:checked')].map((n) => n.value);
   return merge('extra', path, { dir: $('projDir').value.trim(), extras, force: $('extraForce').checked },
@@ -683,6 +721,8 @@ async function init() {
   $('extraAddBtn').addEventListener('click', () => extraRequest('/api/extra'));
   $('extraPreviewBtn').addEventListener('click', () => extraRequest('/api/extra/preview'));
   $('fieldAddBtn').addEventListener('click', () => fieldRequest('/api/field'));
+  $('upgradeBtn').addEventListener('click', () => upgradeRequest('/api/upgrade'));
+  $('upgradePreviewBtn').addEventListener('click', () => upgradeRequest('/api/upgrade/preview'));
   $('fieldPreviewBtn').addEventListener('click', () => fieldRequest('/api/field/preview'));
   $('projDir').addEventListener('input', () => { clearTimeout(projTimer); projTimer = setTimeout(loadProject, 400); });
   $('entityDir').addEventListener('change', () => { if (!$('projDir').value.trim()) setProjectDir($('entityDir').value.trim()); });
