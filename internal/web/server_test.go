@@ -428,8 +428,8 @@ func TestEntity(t *testing.T) {
 }
 
 type mergeResult struct {
-	Created, Modified, Conflicts, Manual, Notes, Errors []string
-	Next                                                string
+	Created, Modified, Removed, Conflicts, Manual, Notes, Errors []string
+	Next                                                         string
 }
 
 func TestProjectAndExtra(t *testing.T) {
@@ -579,5 +579,36 @@ func TestUpgrade(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(docker); bytes.Contains(b, []byte("golang:1.20-alpine")) {
 		t.Error("Dockerfile not upgraded")
+	}
+}
+
+func TestExtraRemove(t *testing.T) {
+	e := newEnv(t)
+	parent := t.TempDir()
+	if r := e.post("/api/create", validReq(parent)); r.StatusCode != http.StatusOK { // docker, docker-compose
+		t.Fatalf("create status = %d", r.StatusCode)
+	}
+	dir := filepath.Join(parent, "web-api")
+	body := map[string]any{"dir": dir, "extras": []string{"docker-compose"}}
+	r := e.post("/api/extra/remove/preview", body)
+	got := decodeBody[mergeResult](t, r)
+	if r.StatusCode != http.StatusOK || !slices.Contains(got.Removed, "docker-compose.yml") {
+		t.Fatalf("preview: status = %d, %+v", r.StatusCode, got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "docker-compose.yml")); err != nil {
+		t.Error("preview deleted docker-compose.yml")
+	}
+	if r := e.post("/api/extra/remove", map[string]any{"dir": dir, "extras": []string{"docker"}}); r.StatusCode != http.StatusBadRequest {
+		t.Errorf("removing docker under docker-compose: status = %d, want 400", r.StatusCode)
+	}
+	r = e.post("/api/extra/remove", body)
+	if got := decodeBody[mergeResult](t, r); r.StatusCode != http.StatusOK || !slices.Contains(got.Removed, "docker-compose.yml") {
+		t.Fatalf("remove: status = %d, %+v", r.StatusCode, got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "docker-compose.yml")); err == nil {
+		t.Error("docker-compose.yml still there")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "project.yaml")); strings.Contains(string(b), "docker-compose") {
+		t.Errorf("project.yaml still lists docker-compose:\n%s", b)
 	}
 }

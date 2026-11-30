@@ -274,9 +274,6 @@ func TestAdd_WithEntitiesMatchesFresh(t *testing.T) {
 						t.Errorf("go.mod requires differ:\n%s\nwant\n%s", g, w)
 					}
 				case p == "project.yaml":
-				case strings.HasSuffix(p, "RepositoryTest.java"):
-					// Written before Flyway was added, it sets up its table from
-					// the migration script itself, which still works.
 				case !bytes.Equal(g, w):
 					t.Errorf("%s differs:\n%s", p, diffLine(w, g))
 				}
@@ -393,6 +390,134 @@ func TestAdd_BuildAndTest(t *testing.T) {
 				cmd.Dir = dir
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
+				}
+			}
+		})
+	}
+}
+
+// assertRemovedMatches checks that dir matches a fresh project generated
+// with o (plus entities when withEntities), except that go.mod may still
+// require modules only the removed extras used: go mod tidy drops them.
+func assertRemovedMatches(t *testing.T, dir string, o options.Options, withEntities bool) {
+	t.Helper()
+	fresh := generate(t, o)
+	if withEntities {
+		addEntities(t, fresh)
+	}
+	got, want := tree(t, dir), tree(t, fresh)
+	for p, w := range want {
+		g, ok := got[p]
+		switch {
+		case !ok:
+			t.Errorf("missing %s", p)
+		case p == "go.mod":
+			gm, _ := modfile.Parse("go.mod", g, nil)
+			wm, _ := modfile.Parse("go.mod", w, nil)
+			for _, r := range wm.Require {
+				if !slices.ContainsFunc(gm.Require, func(x *modfile.Require) bool { return x.Mod == r.Mod }) {
+					t.Errorf("go.mod lost %s", r.Mod)
+				}
+			}
+		case p == "project.yaml":
+		case !bytes.Equal(g, w):
+			t.Errorf("%s differs from a fresh project:\n%s", p, diffLine(w, g))
+		}
+	}
+	for p := range got {
+		if _, ok := want[p]; !ok {
+			t.Errorf("file %s left behind", p)
+		}
+	}
+}
+
+// Removing an extra from a project with every extra gives what generating
+// the project without it gives.
+func TestRemove_EachExtraMatchesAFreshProject(t *testing.T) {
+	for _, o := range combos() {
+		all := extrasFor(o)
+		for _, e := range all {
+			names := []string{e}
+			if e == "docker" {
+				names = []string{"docker-compose", "docker"} // compose builds the Dockerfile
+			}
+			t.Run(o.Language+"-"+o.Framework+"-"+o.Architecture+"-"+o.Database+o.Build+"/"+e, func(t *testing.T) {
+				with := o
+				with.Extras = all
+				dir := generate(t, with)
+				res, err := Remove(dir, names, versions.Defaults(), false)
+				if err != nil {
+					t.Fatalf("%v (conflicts %v)", err, res.Conflicts)
+				}
+				want := o
+				want.Extras = slices.DeleteFunc(slices.Clone(all), func(x string) bool { return slices.Contains(names, x) })
+				assertRemovedMatches(t, dir, want, false)
+			})
+		}
+	}
+}
+
+// Removing every extra from a project with entities gives the project
+// generated without extras, with the same entities.
+func TestRemove_WithEntitiesMatchesFresh(t *testing.T) {
+	for _, o := range combos() {
+		t.Run(o.Language+"-"+o.Framework+"-"+o.Architecture+"-"+o.Database+o.Build, func(t *testing.T) {
+			with := o
+			with.Extras = extrasFor(o)
+			dir := generate(t, with)
+			addEntities(t, dir)
+			res, err := Remove(dir, with.Extras, versions.Defaults(), false)
+			if err != nil {
+				t.Fatalf("%v (conflicts %v)", err, res.Conflicts)
+			}
+			assertRemovedMatches(t, dir, o, true)
+		})
+	}
+}
+
+// TestRemove_BuildAndTest removes extras from projects with every extra and
+// entities, and builds and tests them: every extra from the Go projects,
+// and migrations, auth and redis from the Java ones (Maven and Gradle),
+// whose repository tests then set up their tables without Flyway. Go needs
+// PROJGEN_E2E=1, Java PROJGEN_E2E_JAVA=1 and a JDK for the Java LTS.
+func TestRemove_BuildAndTest(t *testing.T) {
+	for _, o := range combos() {
+		java := o.Language == "java"
+		if java && os.Getenv("PROJGEN_E2E_JAVA") != "1" || !java && os.Getenv("PROJGEN_E2E") != "1" {
+			continue
+		}
+		t.Run(o.Language+"-"+o.Framework+"-"+o.Architecture+"-"+o.Database+o.Build, func(t *testing.T) {
+			with := o
+			with.Extras = extrasFor(o)
+			dir := generate(t, with)
+			addEntities(t, dir)
+			remove := with.Extras
+			if java {
+				remove = []string{"migrations", "auth", "redis"}
+				if o.Database == "none" {
+					remove = remove[1:]
+				}
+			}
+			if res, err := Remove(dir, remove, versions.Defaults(), false); err != nil {
+				t.Fatalf("%v (conflicts %v)", err, res.Conflicts)
+			}
+			var cmds [][]string
+			switch {
+			case o.Gradle():
+				cmds = [][]string{{"./gradlew", "build"}}
+			case java:
+				cmds = [][]string{{"./mvnw", "-B", "-q", "verify"}}
+			default:
+				cmds = [][]string{{"go", "mod", "tidy"}, {"go", "vet", "./..."}, {"go", "test", "./..."}}
+			}
+			for _, c := range cmds {
+				cmd := exec.Command(c[0], c[1:]...)
+				cmd.Dir = dir
+				if out, err := cmd.CombinedOutput(); err != nil {
+					if len(out) > 6000 {
+						out = out[len(out)-6000:]
+					}
+					t.Fatalf("%s: %v\n%s", strings.Join(c, " "), err, out)
 				}
 			}
 		})

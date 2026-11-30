@@ -433,3 +433,45 @@ func specFromCode(dir string, java bool, pkgs map[string]generator.Pkg, e Names,
 	}
 	return spec, nil
 }
+
+// RenderEntities renders every entity the project has with two sets of
+// options, before and after a change such as adding or removing an extra,
+// so the change can be merged into the entities' files too (a Java
+// repository test migrates with Flyway only when the project has it).
+// Entities are found by their create migrations; a project without a
+// database has none to find, and its entity files do not depend on extras.
+func RenderEntities(dir string, before, after options.Options) (base, next map[string][]byte, err error) {
+	base, next = map[string][]byte{}, map[string][]byte{}
+	java := before.Language == "java"
+	pkgs := generator.NewData(before, versions.Defaults()).P
+	folder, re := filepath.Join(dir, "migrations"), regexp.MustCompile(`^\d{14}_create_([a-z][a-z0-9_]*)\.up\.sql$`)
+	if java {
+		folder, re = filepath.Join(dir, "src", "main", "resources", "db", "migration"), regexp.MustCompile(`^V\d{14}__create_([a-z][a-z0-9_]*)\.sql$`)
+	}
+	entries, _ := os.ReadDir(folder)
+	for _, e := range entries {
+		m := re.FindStringSubmatch(e.Name())
+		if m == nil {
+			continue
+		}
+		name, err := entityForTable(dir, java, pkgs, m[1], Names{})
+		if err != nil {
+			continue // a table projgen did not generate an entity for
+		}
+		spec, err := currentSpec(dir, java, pkgs, names(name))
+		if err != nil {
+			return nil, nil, err
+		}
+		b, _, err := renderEntity(dir, before, spec)
+		if err != nil {
+			return nil, nil, err
+		}
+		n, _, err := renderEntity(dir, after, spec)
+		if err != nil {
+			return nil, nil, err
+		}
+		maps.Copy(base, b)
+		maps.Copy(next, n)
+	}
+	return base, next, nil
+}

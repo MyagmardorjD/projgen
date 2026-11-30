@@ -266,6 +266,20 @@ func TestAddExtra(t *testing.T) {
 	if err := run([]string{"add", "extra", "docker", "--dir", dir, "--offline"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "already has docker") {
 		t.Errorf("adding docker twice: err = %v", err)
 	}
+
+	out.Reset()
+	if err := run([]string{"remove", "extra", "github-actions", "--dir", dir, "--offline"}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("remove extra: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "Removed github-actions") || !strings.Contains(out.String(), "deleted  .github/workflows/ci.yml") {
+		t.Errorf("remove output:\n%s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".github")); err == nil {
+		t.Error(".github is left behind, empty")
+	}
+	if err := run([]string{"remove", "extra", "redis", "--dir", dir, "--offline"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "does not have redis") {
+		t.Errorf("removing an extra the project lacks: err = %v", err)
+	}
 }
 
 func TestAddField(t *testing.T) {

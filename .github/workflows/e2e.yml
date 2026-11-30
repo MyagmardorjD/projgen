@@ -47,7 +47,7 @@ jobs:
           PROJGEN_E2E: "1"
           PROJGEN_E2E_LATEST: "1"
           GITHUB_TOKEN: ${{ github.token }}
-        run: go test -count=1 -run 'TestGenerated_BuildAndTest|TestAdded_BuildAndTest|TestAdd_BuildAndTest|TestUpgrade_BuildAndTest' -timeout 40m ./internal/generator ./internal/entity ./internal/extra ./internal/upgrade
+        run: go test -count=1 -run 'TestGenerated_BuildAndTest|TestAdded_BuildAndTest|TestAdd_BuildAndTest|TestRemove_BuildAndTest|TestUpgrade_BuildAndTest' -timeout 40m ./internal/generator ./internal/entity ./internal/extra ./internal/upgrade
 
   fuzz:
     runs-on: ubuntu-latest
@@ -164,10 +164,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: go test -count=1 -run TestGeneratedJava_BuildAndTest -timeout 40m ./internal/generator
 
-      - name: Build and test Java projects with entities, and upgraded ones
+      - name: Build and test Java projects with entities, upgraded ones and ones with extras removed
         env:
           PROJGEN_E2E_JAVA: "1"
-        run: go test -count=1 -run 'TestAddedJava_BuildAndTest|TestUpgradeJava_BuildAndTest' -timeout 40m ./internal/entity ./internal/upgrade
+        run: go test -count=1 -run 'TestAddedJava_BuildAndTest|TestUpgradeJava_BuildAndTest|TestRemove_BuildAndTest' -timeout 40m ./internal/entity ./internal/upgrade ./internal/extra
 
       - name: Flyway migrations and JDBC repositories against real databases
         env:

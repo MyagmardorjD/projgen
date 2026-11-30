@@ -84,6 +84,8 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return nil
 	case "add":
 		return cmdAdd(args[1:], out)
+	case "remove":
+		return cmdRemove(args[1:], out)
 	case "preset":
 		return cmdPreset(args[1:], out)
 	case "serve":
@@ -121,6 +123,9 @@ Usage:
   projgen add extra NAME...
                         add extras (redis, auth, docker, ...) to the project in the current
                         folder; your edits and entities are kept (three-way merge with git)
+  projgen remove extra NAME...
+                        take extras out again: their changes are merged out and the files
+                        only they generated are deleted, unless you changed them
   projgen preset list   show presets (built-in, team folders in PROJGEN_PRESETS, your own)
   projgen preset save NAME [--from project.yaml] [--description TEXT] [--force]
                         save a project's choices as your preset
@@ -155,7 +160,7 @@ Flags for add field:
   --dir DIR       project folder (default: current folder)
   --force         write files that conflict with your edits, with conflict markers
 
-Flags for add extra:
+Flags for add extra and remove extra:
   --dir DIR       project folder (default: current folder)
   --force         write files that conflict with your edits, with conflict markers
   --offline       do not check official sources for newer versions
@@ -347,6 +352,13 @@ func cmdPreset(args []string, out io.Writer) error {
 		return nil
 	}
 	return fmt.Errorf("unknown preset command %q (use list or save)", args[0])
+}
+
+func cmdRemove(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "extra" {
+		return cmdExtra(args[1:], out, true)
+	}
+	return errors.New("usage: projgen remove extra NAME... (e.g. projgen remove extra redis)")
 }
 
 func cmdAdd(args []string, out io.Writer) error {
@@ -562,7 +574,14 @@ func cmdUpgrade(args []string, out io.Writer) error {
 	return nil
 }
 
-func cmdAddExtra(args []string, out io.Writer) error {
+func cmdAddExtra(args []string, out io.Writer) error { return cmdExtra(args, out, false) }
+
+// cmdExtra adds extras to a project, or removes them with remove.
+func cmdExtra(args []string, out io.Writer, remove bool) error {
+	verb := "add"
+	if remove {
+		verb = "remove"
+	}
 	dir, force, offline := ".", false, false
 	var names []string
 	for i := 0; i < len(args); i++ {
@@ -583,13 +602,17 @@ func cmdAddExtra(args []string, out io.Writer) error {
 		}
 	}
 	if len(names) == 0 {
-		return errors.New("usage: projgen add extra NAME... (projgen list shows the extras)")
+		return fmt.Errorf("usage: projgen %s extra NAME... (projgen list shows the extras)", verb)
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return err
 	}
-	res, err := extra.Add(abs, names, currentVersions(out, offline), force)
+	apply := extra.Add
+	if remove {
+		apply = extra.Remove
+	}
+	res, err := apply(abs, names, currentVersions(out, offline), force)
 	if err != nil && !(errors.Is(err, extra.ErrConflict) && force) {
 		if len(res.Conflicts) > 0 {
 			fmt.Fprintln(out, "Nothing was changed. These files were edited where the extra changes them:")
@@ -600,9 +623,16 @@ func cmdAddExtra(args []string, out io.Writer) error {
 		return err
 	}
 
-	fmt.Fprintf(out, "Added %s to %s\n", strings.Join(names, ", "), abs)
+	if remove {
+		fmt.Fprintf(out, "Removed %s from %s\n", strings.Join(names, ", "), abs)
+	} else {
+		fmt.Fprintf(out, "Added %s to %s\n", strings.Join(names, ", "), abs)
+	}
 	for _, f := range res.Created {
 		fmt.Fprintln(out, "  created  "+f)
+	}
+	for _, f := range res.Removed {
+		fmt.Fprintln(out, "  deleted  "+f)
 	}
 	for _, f := range res.Modified {
 		if slices.Contains(res.Conflicts, f) {

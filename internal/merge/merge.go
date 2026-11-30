@@ -146,6 +146,8 @@ func keepInsertions(src []byte) ([]byte, int) {
 		}
 		if len(parts[1]) == 0 {
 			out.WriteString(strings.Join(parts[2], "") + strings.Join(parts[0], ""))
+		} else if kept, ok := dropDeleted(parts[0], parts[1], parts[2]); ok {
+			out.WriteString(strings.Join(kept, ""))
 		} else {
 			out.WriteString(strings.Join(lines[i:j+1], ""))
 			left++
@@ -153,6 +155,57 @@ func keepInsertions(src []byte) ([]byte, int) {
 		i = j
 	}
 	return []byte(out.String()), left
+}
+
+// dropDeleted resolves a conflict where projgen only deleted lines (next is
+// a subsequence of base) and the project only inserted lines next to them
+// (base is a subsequence of cur), as when an extra is removed next to an
+// entity's wiring: the result is cur without the lines projgen deleted.
+func dropDeleted(cur, base, next []string) ([]string, bool) {
+	nextAt, ok := subsequence(next, base) // next line -> base line
+	if !ok {
+		return nil, false
+	}
+	baseAt, ok := subsequence(base, cur) // base line -> cur line
+	if !ok {
+		return nil, false
+	}
+	kept := map[int]bool{} // base lines projgen kept
+	for _, b := range nextAt {
+		kept[b] = true
+	}
+	drop := map[int]bool{} // cur lines to drop
+	for b, c := range baseAt {
+		if !kept[b] {
+			drop[c] = true
+		}
+	}
+	var out []string
+	for i, l := range cur {
+		if !drop[i] {
+			out = append(out, l)
+		}
+	}
+	return out, true
+}
+
+// subsequence finds the lines of sub in seq, in order, comparing them
+// without line endings. It returns the index in seq of each line of sub,
+// and false when some line is not found.
+func subsequence(sub, seq []string) ([]int, bool) {
+	at := make([]int, len(sub))
+	j := 0
+	for i, l := range sub {
+		for j < len(seq) && strings.TrimRight(seq[j], "\r\n") != strings.TrimRight(l, "\r\n") {
+			j++
+		}
+		if j == len(seq) {
+			return nil, false
+		}
+		at[i] = j
+		j++
+	}
+	return at, true
 }
 
 // SameText compares ignoring Windows line endings.
