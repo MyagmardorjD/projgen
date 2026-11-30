@@ -24,6 +24,7 @@ import java.util.Objects;
 import javax.sql.DataSource;
 {{- if .Migrations}}
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 {{- end}}
 {{- if .Seeds}}
 import org.junit.jupiter.api.AfterEach;
@@ -54,7 +55,8 @@ import org.springframework.jdbc.support.KeyHolder;
 /**
  * Runs the repository against TEST_DATABASE_URL (a JDBC URL, with
  * TEST_DATABASE_USER and TEST_DATABASE_PASSWORD). Use a throwaway database:
- * the {{.E.Table}} table is {{if .Migrations}}migrated by Flyway and emptied{{else}}recreated from its migration{{end}}. Skipped when the variable is not set.
+ * the {{.E.Table}} table is {{if .Migrations}}migrated by Flyway and emptied, and a database with another
+ * migration history is wiped first{{else}}recreated from its migration{{end}}. Skipped when the variable is not set.
  */
 @EnabledIfEnvironmentVariable(named = "TEST_DATABASE_URL", matches = ".+")
 class Jdbc{{.E.Name}}RepositoryTest {
@@ -74,7 +76,7 @@ class Jdbc{{.E.Name}}RepositoryTest {
                 Objects.requireNonNullElse(System.getenv("TEST_DATABASE_PASSWORD"), ""));
         {{if not .Seeds}}JdbcClient {{end}}jdbc = JdbcClient.create(ds);
 {{- if .Migrations}}
-        Flyway.configure().dataSource(ds).load().migrate();
+        migrate(ds);
         jdbc.sql("DELETE FROM {{.E.Table}}").update();
 {{- else}}
         jdbc.sql("DROP TABLE IF EXISTS {{.E.Table}}").update();
@@ -88,7 +90,23 @@ class Jdbc{{.E.Name}}RepositoryTest {
 {{- end}}
         repo = new Jdbc{{.E.Name}}Repository(jdbc);
     }
-{{- if not .Migrations}}
+{{- if .Migrations}}
+
+    /**
+     * Applies the migrations. A database that holds another project's (or an
+     * older) migration history fails Flyway's validation, so it is cleaned and
+     * migrated again: TEST_DATABASE_URL must be a throwaway database.
+     */
+    private static void migrate(DataSource ds) {
+        Flyway flyway = Flyway.configure().dataSource(ds).cleanDisabled(false).load();
+        try {
+            flyway.migrate();
+        } catch (FlywayException e) {
+            flyway.clean();
+            flyway.migrate();
+        }
+    }
+{{- else}}
 
     /** Runs the newest migration script that creates table, then those that add columns to it. */
     private static void runScript(DataSource ds, String table) throws IOException {
