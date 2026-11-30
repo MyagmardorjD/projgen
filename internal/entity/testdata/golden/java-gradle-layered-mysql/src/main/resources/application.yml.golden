@@ -1,0 +1,24 @@
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+
+spring:
+  application:
+    name: ${SERVICE_NAME:shop}
+  main:
+    banner-mode: off
+  datasource:
+    # Required. Credentials come only from the environment.
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USER:}
+    password: ${DATABASE_PASSWORD:}
+    hikari:
+      # Start even when the database is briefly unavailable; /health reports it.
+      initialization-fail-timeout: -1
+      connection-timeout: 2000
+  sql:
+    init:
+      mode: never
+  flyway:
+    # Apply pending migrations from db/migration before serving.
+    enabled: ${MIGRATE_ON_START:true}

@@ -128,8 +128,9 @@ type Result struct {
 	Manual    []string // wiring the developer must add by hand (no markers found)
 	Conflicts []string // AddField: files edited where the new fields go
 
-	AutoMigrate bool // the project applies migrations on start
-	Java        bool // the project is a Java (Spring Boot) project
+	AutoMigrate bool            // the project applies migrations on start
+	Java        bool            // the project is a Java (Spring Boot) project
+	Build       generator.Build // Java: the build tool's commands
 }
 
 type outFile struct {
@@ -198,7 +199,7 @@ func add(dir string, spec Spec, force bool, now time.Time, write bool) (Result, 
 	edits, manual = append(edits, refEdits...), append(manual, refManual...)
 
 	res.AutoMigrate = o.HasExtra("migrations")
-	res.Java = d.Java
+	res.Java, res.Build = d.Java, generator.JavaBuild(o)
 	res.Manual = manual
 	if !write {
 		for _, f := range files {

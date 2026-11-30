@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -142,7 +144,11 @@ func TestOptions(t *testing.T) {
 		}
 		Prefixes map[string]string `json:"module_prefixes"`
 		Keywords []string          `json:"java_keywords"`
+		GoOnly   []string          `json:"go_only_extras"`
 	}](t, resp)
+	if !slices.Equal(got.GoOnly, options.GoOnlyExtras) {
+		t.Errorf("go only extras = %v", got.GoOnly)
+	}
 	if got.Prefixes["java"] != "mn.example" || got.Prefixes["go"] == "" || !slices.Contains(got.Keywords, "class") {
 		t.Errorf("prefixes = %v, keywords = %v", got.Prefixes, got.Keywords)
 	}
@@ -419,4 +425,122 @@ func TestEntity(t *testing.T) {
 			t.Errorf("status = %d, want 403", resp.StatusCode)
 		}
 	})
+}
+
+type mergeResult struct {
+	Created, Modified, Conflicts, Manual, Notes, Errors []string
+	Next                                                string
+}
+
+func TestProjectAndExtra(t *testing.T) {
+	e := newEnv(t)
+	parent := t.TempDir()
+	if r := e.post("/api/create", validReq(parent)); r.StatusCode != http.StatusOK {
+		t.Fatalf("create status = %d", r.StatusCode)
+	}
+	dir := filepath.Join(parent, "web-api")
+
+	r := e.post("/api/project", map[string]any{"dir": dir})
+	proj := decodeBody[struct {
+		Options struct{ Language string }
+		Addable []string `json:"addable_extras"`
+	}](t, r)
+	if r.StatusCode != http.StatusOK || proj.Options.Language != "go" ||
+		slices.Contains(proj.Addable, "docker") || !slices.Contains(proj.Addable, "redis") || !slices.Contains(proj.Addable, "qpay") {
+		t.Fatalf("status = %d, %+v; want redis and qpay addable, docker already there", r.StatusCode, proj)
+	}
+	if r := e.post("/api/project", map[string]any{"dir": parent}); r.StatusCode != http.StatusBadRequest {
+		t.Errorf("a folder without project.yaml: status = %d, want 400", r.StatusCode)
+	}
+
+	body := map[string]any{"dir": dir, "extras": []string{"redis"}}
+	r = e.post("/api/extra/preview", body)
+	got := decodeBody[mergeResult](t, r)
+	if r.StatusCode != http.StatusOK || !slices.ContainsFunc(got.Created, func(f string) bool { return strings.HasSuffix(f, "cache.go") }) {
+		t.Fatalf("preview: status = %d, %+v", r.StatusCode, got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "project.yaml")); strings.Contains(string(b), "redis") {
+		t.Error("preview changed project.yaml")
+	}
+
+	r = e.post("/api/extra", body)
+	got = decodeBody[mergeResult](t, r)
+	if r.StatusCode != http.StatusOK || got.Next != "go mod tidy && go test ./..." {
+		t.Fatalf("add: status = %d, %+v", r.StatusCode, got)
+	}
+	for _, f := range got.Created {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(f))); err != nil {
+			t.Errorf("not written: %v", err)
+		}
+	}
+	if r := e.post("/api/extra", body); r.StatusCode != http.StatusBadRequest {
+		t.Errorf("adding redis twice: status = %d, want 400", r.StatusCode)
+	}
+}
+
+func TestField(t *testing.T) {
+	e := newEnv(t)
+	parent := t.TempDir()
+	if r := e.post("/api/create", validReq(parent)); r.StatusCode != http.StatusOK {
+		t.Fatalf("create status = %d", r.StatusCode)
+	}
+	dir := filepath.Join(parent, "web-api")
+	if r := e.post("/api/entity", map[string]any{"dir": dir, "name": "Category",
+		"fields": []map[string]any{{"name": "name", "type": "string", "required": true}}}); r.StatusCode != http.StatusOK {
+		t.Fatalf("entity status = %d", r.StatusCode)
+	}
+
+	fields := []map[string]any{
+		{"name": "sku", "type": "string", "required": true},
+		{"name": "parent", "type": "ref", "target": "Category", "optional": true},
+	}
+	r := e.post("/api/field/preview", map[string]any{"dir": dir, "entity": "Category", "fields": fields})
+	got := decodeBody[mergeResult](t, r)
+	if r.StatusCode != http.StatusOK || len(got.Modified) == 0 ||
+		!slices.ContainsFunc(got.Created, func(f string) bool { return strings.HasSuffix(f, "_add_sku_parent_id_to_categories.up.sql") }) {
+		t.Fatalf("preview: status = %d, %+v", r.StatusCode, got)
+	}
+	if m, _ := filepath.Glob(filepath.Join(dir, "migrations", "*_add_*")); len(m) != 0 {
+		t.Errorf("preview wrote %v", m)
+	}
+
+	// A ref without optional is the error add field gives, as a 400.
+	r = e.post("/api/field", map[string]any{"dir": dir, "entity": "Category",
+		"fields": []map[string]any{{"name": "owner", "type": "ref", "target": "Category"}}})
+	if got := decodeBody[mergeResult](t, r); r.StatusCode != http.StatusBadRequest || !strings.Contains(strings.Join(got.Errors, " "), ":optional") {
+		t.Errorf("required ref: status = %d, %+v", r.StatusCode, got)
+	}
+
+	r = e.post("/api/field", map[string]any{"dir": dir, "entity": "Category", "fields": fields})
+	got = decodeBody[mergeResult](t, r)
+	if r.StatusCode != http.StatusOK || got.Next != "go test ./..." {
+		t.Fatalf("add: status = %d, %+v", r.StatusCode, got)
+	}
+	if m, _ := filepath.Glob(filepath.Join(dir, "migrations", "*_add_sku_parent_id_to_categories.up.sql")); len(m) != 1 {
+		t.Errorf("migration not written: %v", m)
+	}
+
+	// An edit to the last field, where the next one goes: 409 with the file, nothing written.
+	var domain string
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == "category.go" {
+			domain = p
+		}
+		return nil
+	})
+	b, _ := os.ReadFile(domain)
+	edited := regexp.MustCompile(`ParentID(\s+)\*int64`).ReplaceAll(b, []byte("ParentCategoryID${1}*int64"))
+	if bytes.Equal(edited, b) {
+		t.Fatalf("no ParentID field to edit in %s:\n%s", domain, b)
+	}
+	os.WriteFile(domain, edited, 0o644)
+	r = e.post("/api/field", map[string]any{"dir": dir, "entity": "Category",
+		"fields": []map[string]any{{"name": "barcode", "type": "string"}}})
+	got = decodeBody[mergeResult](t, r)
+	if r.StatusCode != http.StatusConflict || !slices.ContainsFunc(got.Conflicts, func(c string) bool { return strings.HasSuffix(c, "category.go") }) {
+		t.Fatalf("conflict: status = %d, %+v", r.StatusCode, got)
+	}
+	if after, _ := os.ReadFile(domain); !bytes.Equal(after, edited) {
+		t.Error("written despite the conflict")
+	}
 }

@@ -1,10 +1,18 @@
 FROM eclipse-temurin:{{index .V.Java "lts"}}-jdk AS build
 WORKDIR /src
+{{- if .Build.Gradle}}
+COPY gradle gradle
+COPY gradlew settings.gradle.kts build.gradle.kts ./
+RUN chmod +x gradlew && ./gradlew --no-daemon -q dependencies > /dev/null
+COPY src src
+RUN ./gradlew --no-daemon -q bootJar && cp {{.Build.Jar}} /app.jar
+{{- else}}
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
 RUN chmod +x mvnw && ./mvnw -B -q dependency:go-offline
 COPY src src
 RUN ./mvnw -B -q package -DskipTests && cp target/{{.Opt.Name}}-*.jar /app.jar
+{{- end}}
 
 FROM eclipse-temurin:{{index .V.Java "lts"}}-jre
 RUN groupadd --system app && useradd --system --gid app app

@@ -98,7 +98,13 @@ func combos() []options.Options {
 	return out
 }
 
-func name(o options.Options) string { return o.Framework + "-" + o.Architecture + "-" + o.Database }
+func name(o options.Options) string {
+	n := o.Framework + "-" + o.Architecture + "-" + o.Database
+	if o.Gradle() {
+		n += "-gradle"
+	}
+	return n
+}
 
 // Every combination renders, and every .go file is valid, formatted Go.
 func TestRender_AllCombinations(t *testing.T) {

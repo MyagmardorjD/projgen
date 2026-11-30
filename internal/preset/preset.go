@@ -45,6 +45,7 @@ type Preset struct {
 	Framework    string   `yaml:"framework" json:"framework"`
 	Architecture string   `yaml:"architecture" json:"architecture"`
 	Database     string   `yaml:"database" json:"database"`
+	Build        string   `yaml:"build,omitempty" json:"build,omitempty"`
 	Extras       []string `yaml:"extras" json:"extras"`
 	ModulePrefix string   `yaml:"module_prefix,omitempty" json:"module_prefix"`
 
@@ -63,6 +64,7 @@ func (p Preset) Options(name string) options.Options {
 		Framework:    p.Framework,
 		Architecture: p.Architecture,
 		Database:     p.Database,
+		Build:        p.Build,
 		Extras:       slices.Clone(p.Extras),
 	}
 }
@@ -101,7 +103,7 @@ func FromOptions(name, description string, o options.Options) Preset {
 	}
 	return Preset{
 		Name: name, Description: description, Language: o.Language, Framework: o.Framework,
-		Architecture: o.Architecture, Database: o.Database, Extras: slices.Clone(o.Extras), ModulePrefix: prefix,
+		Architecture: o.Architecture, Database: o.Database, Build: o.Build, Extras: slices.Clone(o.Extras), ModulePrefix: prefix,
 	}
 }
 

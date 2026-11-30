@@ -35,7 +35,13 @@ func combos() []options.Options {
 		opt("go", "nethttp", "layered", "postgresql"),
 		opt("java", "spring-boot", "clean", "postgresql"),
 		opt("java", "spring-boot", "hexagonal", "none"),
+		gradle(opt("java", "spring-boot", "layered", "mysql")),
 	}
+}
+
+func gradle(o options.Options) options.Options {
+	o.Build = "gradle"
+	return o
 }
 
 // needs lists the extras another extra requires.

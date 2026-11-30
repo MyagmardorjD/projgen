@@ -1,0 +1,80 @@
+import org.springframework.boot.gradle.plugin.SpringBootPlugin
+
+plugins {
+    java
+    id("org.springframework.boot") version "0-golden"
+    jacoco
+    id("org.sonarqube") version "0-golden"
+}
+
+group = "com.techpartners.shop"
+version = "0.1.0"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(0-golden)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+// Logging is Log4j 2 (team standard), so Logback is excluded from every configuration.
+configurations.all {
+    exclude(group = "org.springframework.boot", module = "spring-boot-starter-logging")
+}
+
+dependencies {
+    // Spring Boot's dependency versions, as the Maven starter parent manages them.
+    implementation(platform(SpringBootPlugin.BOM_COORDINATES))
+
+    implementation("org.springframework.boot:spring-boot-starter")
+    implementation("org.springframework.boot:spring-boot-starter-log4j2")
+    implementation("org.apache.logging.log4j:log4j-layout-template-json")
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    runtimeOnly("com.mysql:mysql-connector-j")
+    // Flyway applies src/main/resources/db/migration on start.
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
+    implementation("org.flywaydb:flyway-mysql")
+    // OpenAPI spec at /v3/api-docs, Swagger UI at /swagger-ui.html
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:0-golden")
+
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
+    // The JDBC repository and migration tests run against TEST_DATABASE_URL when it is set;
+    // as inputs, a new database reruns them instead of reporting them up to date.
+    inputs.property("testDatabaseUrl", providers.environmentVariable("TEST_DATABASE_URL").orElse(""))
+    inputs.property("testDatabaseUser", providers.environmentVariable("TEST_DATABASE_USER").orElse(""))
+    finalizedBy(tasks.jacocoTestReport)
+}
+
+// Only the executable jar (bootJar): build/libs/shop-0.1.0.jar.
+tasks.jar {
+    enabled = false
+}
+
+// Test coverage for SonarQube: gradlew build writes build/reports/jacoco/test/jacocoTestReport.xml.
+jacoco {
+    toolVersion = "0-golden"
+}
+
+tasks.jacocoTestReport {
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+// The server URL and token come from SONAR_HOST_URL and SONAR_TOKEN, never from this file.
+sonar {
+    properties {
+        property("sonar.projectKey", "shop")
+        property("sonar.projectName", "shop")
+    }
+}

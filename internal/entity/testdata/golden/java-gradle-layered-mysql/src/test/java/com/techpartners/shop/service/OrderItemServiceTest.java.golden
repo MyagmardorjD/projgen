@@ -1,0 +1,119 @@
+package com.techpartners.shop.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.techpartners.shop.repository.InMemoryOrderItemRepository;
+import com.techpartners.shop.model.NotFoundException;
+import com.techpartners.shop.model.ValidationException;
+import com.techpartners.shop.model.OrderItem;
+import com.techpartners.shop.model.OrderItemFilter;
+import com.techpartners.shop.model.OrderItemInput;
+import com.techpartners.shop.model.ProductRepository;
+import com.techpartners.shop.model.ProductRepository;
+import org.junit.jupiter.api.Test;
+
+class OrderItemServiceTest {
+
+    // An unstubbed get finds the product; tests make the ids they need missing.
+    private final ProductRepository productRepo = mock(ProductRepository.class);
+
+    // An unstubbed get finds the product; tests make the ids they need missing.
+    private final ProductRepository bundleRepo = mock(ProductRepository.class);
+
+    private final OrderItemService service = new OrderItemService(new InMemoryOrderItemRepository(), productRepo, bundleRepo);
+    private static final OrderItemFilter ALL = new OrderItemFilter(0, 0);
+
+    private static OrderItemInput sample() {
+        return new OrderItemInput(1, "sample", 1L, 1L);
+    }
+
+    @Test
+    void createAndGet() {
+        OrderItem created = service.create(sample());
+        assertThat(created.id()).isPositive();
+        assertThat(service.get(created.id())).isEqualTo(created);
+    }
+
+    @Test
+    void absentFieldsGetZeroValues() {
+        OrderItemInput in = new OrderItemInput(null, null, null, null);
+        assertThat(in.quantity()).isEqualTo(0);
+        assertThat(in.note()).isEqualTo("");
+        assertThat(in.productID()).isEqualTo(0L);
+    }
+
+    @Test
+    void listPages() {
+        for (int i = 0; i < 3; i++) {
+            service.create(sample());
+        }
+        assertThat(service.list(ALL, 0, 0)).hasSize(3);
+        assertThat(service.list(ALL, 2, 0)).hasSize(2);
+        assertThat(service.list(ALL, 2, 2)).hasSize(1);
+        assertThat(service.list(ALL, 1000, -5)).hasSize(3);
+    }
+
+    @Test
+    void update() {
+        OrderItem created = service.create(sample());
+        OrderItem updated = service.update(created.id(), sample());
+        assertThat(updated.id()).isEqualTo(created.id());
+        assertThat(updated.createdAt()).isEqualTo(created.createdAt());
+    }
+
+    @Test
+    void delete() {
+        OrderItem created = service.create(sample());
+        service.delete(created.id());
+        assertThatThrownBy(() -> service.get(created.id())).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void missingIsNotFound() {
+        assertThatThrownBy(() -> service.get(0)).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> service.get(99)).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> service.update(99, sample())).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> service.delete(99)).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void createRejectsUnknownProduct() {
+        when(productRepo.get(999L)).thenThrow(new NotFoundException());
+        OrderItemInput in = new OrderItemInput(1, "sample", 999L, 1L);
+        assertThatThrownBy(() -> service.create(in))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("product 999 does not exist");
+    }
+
+    @Test
+    void listFiltersByProduct() {
+        service.create(sample());
+        assertThat(service.list(new OrderItemFilter(1, 0), 0, 0)).hasSize(1);
+        assertThat(service.list(new OrderItemFilter(2, 0), 0, 0)).isEmpty();
+    }
+
+    @Test
+    void createRejectsUnknownBundle() {
+        when(bundleRepo.get(999L)).thenThrow(new NotFoundException());
+        OrderItemInput in = new OrderItemInput(1, "sample", 1L, 999L);
+        assertThatThrownBy(() -> service.create(in))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("product 999 does not exist");
+    }
+
+    @Test
+    void listFiltersByBundle() {
+        service.create(sample());
+        assertThat(service.list(new OrderItemFilter(0, 1), 0, 0)).hasSize(1);
+        assertThat(service.list(new OrderItemFilter(0, 2), 0, 0)).isEmpty();
+    }
+
+    @Test
+    void bundleIDMayBeNull() {
+        OrderItemInput in = new OrderItemInput(1, "sample", 1L, null);
+        assertThat(service.create(in).bundleID()).isNull();
+    }
+}

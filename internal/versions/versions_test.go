@@ -42,6 +42,11 @@ func fakeSources(t *testing.T, broken map[string]bool) *Fetcher {
 		mux.HandleFunc("/maven/"+path+"/maven-metadata.xml", reply(path,
 			`<metadata><versioning><release>8.0.0-M1</release><versions><version>7.9.1</version><version>7.10.0</version><version>8.0.0-M1</version><version>7.2.15</version></versions></versioning></metadata>`))
 	}
+	for _, path := range GradlePlugins {
+		mux.HandleFunc("/plugins/"+path+"/maven-metadata.xml", reply(path,
+			`<metadata><versioning><versions><version>7.5.0.6605</version><version>7.10.0.1</version><version>8.0-rc-1</version></versions></versioning></metadata>`))
+	}
+	mux.HandleFunc("/gradle/versions/current", reply("gradle", `{"version":"10.2.1","current":true}`))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &Fetcher{
@@ -52,6 +57,8 @@ func fakeSources(t *testing.T, broken map[string]bool) *Fetcher {
 		GitHub:    srv.URL + "/gh",
 		Adoptium:  srv.URL + "/adoptium",
 		Maven:     srv.URL + "/maven",
+		Gradle:    srv.URL + "/gradle",
+		Plugins:   srv.URL + "/plugins",
 	}
 }
 
@@ -93,6 +100,12 @@ func TestFetch(t *testing.T) {
 			t.Errorf("java %s = %q, want 7.10.0 (highest stable, numeric order, milestone skipped)", key, v.Java[key])
 		}
 	}
+	if v.Java[JavaSonarGradle] != "7.10.0.1" {
+		t.Errorf("sonar-gradle = %q, want 7.10.0.1 (four-part, numeric order, rc skipped)", v.Java[JavaSonarGradle])
+	}
+	if v.Java[JavaGradle] != "10.2.1" {
+		t.Errorf("gradle = %q, want 10.2.1", v.Java[JavaGradle])
+	}
 	if v.FetchedAt.IsZero() {
 		t.Error("FetchedAt not set")
 	}
@@ -121,6 +134,10 @@ func TestFetch_AllFail(t *testing.T) {
 	for _, path := range JavaArtifacts {
 		broken[path] = true
 	}
+	for _, path := range GradlePlugins {
+		broken[path] = true
+	}
+	broken["gradle"] = true
 	for _, m := range Modules {
 		broken[m] = true
 	}
@@ -195,13 +212,13 @@ func TestFetch_GitHubTokenOnlySentToGitHub(t *testing.T) {
 	}))
 	defer srv.Close()
 	f := &Fetcher{Client: srv.Client(), GoDL: srv.URL + "/dl", Proxy: srv.URL + "/proxy", DockerHub: srv.URL + "/hub", GitHub: srv.URL + "/gh",
-		Adoptium: srv.URL + "/adoptium", Maven: srv.URL + "/maven"}
+		Adoptium: srv.URL + "/adoptium", Maven: srv.URL + "/maven", Gradle: srv.URL + "/gradle", Plugins: srv.URL + "/plugins"}
 	_, _ = f.Fetch(context.Background())
 
 	if auth["gh"] != "Bearer test-token" {
 		t.Errorf("GitHub request auth = %q, want the token", auth["gh"])
 	}
-	for _, src := range []string{"dl", "proxy", "hub", "adoptium", "maven"} {
+	for _, src := range []string{"dl", "proxy", "hub", "adoptium", "maven", "gradle", "plugins"} {
 		if auth[src] != "" {
 			t.Errorf("token leaked to %s", src)
 		}

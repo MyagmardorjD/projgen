@@ -24,7 +24,7 @@ import (
 )
 
 // templates/ holds text/template files; static/ holds files copied as-is
-// (the official Maven Wrapper scripts).
+// (the official Maven and Gradle Wrapper scripts, and the Gradle Wrapper jar).
 //
 //go:embed all:templates all:static
 var templateFS embed.FS
@@ -103,6 +103,47 @@ type Data struct {
 	BasePkg string // Java base package (module)
 	BaseDir string // Java: src/main/java/<base package path>
 	App     string // Java main class, e.g. OrderServiceApplication
+	Build   Build  // Java build tool commands
+}
+
+// Build holds a Java project's build tool and the commands that differ
+// between Maven and Gradle.
+type Build struct {
+	Gradle   bool
+	Name     string // Maven or Gradle
+	Wrapper  string // ./mvnw or ./gradlew
+	Windows  string // mvnw.cmd or gradlew.bat
+	File     string // pom.xml or build.gradle.kts
+	Verify   string // compile, test and check: "verify" or "build"
+	Run      string // run the app: "spring-boot:run" or "bootRun"
+	Package  string // build the jar without tests
+	Jar      string // the jar Package writes, relative to the project
+	Out      string // build output folder: target or build
+	Coverage string // JaCoCo XML report written by Verify (with sonarqube)
+	Sonar    string // arguments that run the SonarQube scan
+}
+
+// JavaBuild returns the build tool commands of a Java project.
+func JavaBuild(o options.Options) Build {
+	if o.Gradle() {
+		return Build{
+			Gradle: true, Name: "Gradle", Wrapper: "./gradlew", Windows: "gradlew.bat", File: "build.gradle.kts",
+			Verify: "build", Run: "bootRun", Package: "bootJar", Jar: "build/libs/" + o.Name + "-0.1.0.jar", Out: "build",
+			Coverage: "build/reports/jacoco/test/jacocoTestReport.xml", Sonar: "build sonar",
+		}
+	}
+	return Build{
+		Name: "Maven", Wrapper: "./mvnw", Windows: "mvnw.cmd", File: "pom.xml",
+		Verify: "verify", Run: "spring-boot:run", Package: "package -DskipTests", Jar: "target/" + o.Name + "-0.1.0.jar", Out: "target",
+		Coverage: "target/site/jacoco/jacoco.xml", Sonar: "verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar",
+	}
+}
+
+// Executable reports whether a generated file must be executable (the
+// build tool wrapper scripts).
+func Executable(p string) bool {
+	b := path.Base(p)
+	return b == "mvnw" || b == "gradlew"
 }
 
 // frameworkModules maps a framework to the Go module it needs.
@@ -281,6 +322,7 @@ func newJavaData(o options.Options, v versions.Versions) Data {
 		Opt: o, P: p, HasDB: o.Database != "none", DB: databases[o.Database], V: v,
 		Migrations: o.HasExtra("migrations"),
 		Java:       true, BasePkg: o.Module, BaseDir: baseDir, App: className(o.Name) + "Application",
+		Build: JavaBuild(o),
 	}
 	d.setExtras(v)
 	if d.HasDB {
@@ -310,6 +352,18 @@ func javaPlan(d Data) []file {
 		{"mvnw", "java/mvnw", true},
 		{"mvnw.cmd", "java/mvnw.cmd", true},
 		{".mvn/wrapper/maven-wrapper.properties", "java/maven-wrapper.properties.tmpl", false},
+	}
+	if d.Build.Gradle {
+		files = []file{
+			{"build.gradle.kts", "java/build.gradle.kts.tmpl", false},
+			{"settings.gradle.kts", "java/settings.gradle.kts.tmpl", false},
+			{"gradlew", "java/gradlew", true},
+			{"gradlew.bat", "java/gradlew.bat", true},
+			{"gradle/wrapper/gradle-wrapper.jar", "java/gradle-wrapper.jar", true},
+			{"gradle/wrapper/gradle-wrapper.properties", "java/gradle-wrapper.properties.tmpl", false},
+		}
+	}
+	files = append(files, []file{
 		{".gitattributes", "java/gitattributes.tmpl", false},
 		{".gitignore", "java/gitignore.tmpl", false},
 		{".env.example", "env.example.tmpl", false},
@@ -329,7 +383,7 @@ func javaPlan(d Data) []file {
 		{p["service"].TestDir + "/GreeterServiceTest.java", "java/GreeterServiceTest.java.tmpl", false},
 		{p["http"].TestDir + "/HelloControllerTest.java", "java/HelloControllerTest.java.tmpl", false},
 		{p["http"].TestDir + "/HealthControllerTest.java", "java/HealthControllerTest.java.tmpl", false},
-	}
+	}...)
 	if d.Auth {
 		files = append(files,
 			file{p["config"].Dir + "/SecurityConfig.java", "java/SecurityConfig.java.tmpl", false},
@@ -353,8 +407,8 @@ func javaPlan(d Data) []file {
 		"docker-compose": {"docker-compose.yml", "docker-compose.yml.tmpl", false},
 		"gitlab-ci":      {".gitlab-ci.yml", "java/gitlab-ci.yml.tmpl", false},
 		"github-actions": {".github/workflows/ci.yml", "java/github-ci.yml.tmpl", false},
-		// swagger: springdoc serves the spec at /v3/api-docs; it is added in pom.xml.
-		// sonarqube: JaCoCo and the sonar.* properties are added in pom.xml.
+		// swagger: springdoc serves the spec at /v3/api-docs; it is added in pom.xml / build.gradle.kts.
+		// sonarqube: JaCoCo and the sonar.* properties are added in pom.xml / build.gradle.kts.
 	}
 	for _, e := range o.Extras {
 		if f, ok := extras[e]; ok {
@@ -527,8 +581,8 @@ func Generate(o options.Options, v versions.Versions, dir string, fl Flags) (Res
 			return res, err
 		}
 		mode := os.FileMode(0o644)
-		if path.Base(p) == "mvnw" {
-			mode = 0o755 // the Maven Wrapper must be executable
+		if Executable(p) {
+			mode = 0o755 // the build tool wrapper must be executable
 		}
 		if err := os.WriteFile(full, files[p], mode); err != nil {
 			return res, err

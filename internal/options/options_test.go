@@ -124,3 +124,46 @@ func TestDefaultModule_FromEnvironment(t *testing.T) {
 		t.Errorf("err = %v, want it to name %s", err, JavaPrefixEnv)
 	}
 }
+
+func TestExtrasFor(t *testing.T) {
+	if len(ExtrasFor("go")) != len(Extras) {
+		t.Errorf("Go should offer every extra")
+	}
+	java := ExtrasFor("java")
+	if len(java) != len(Extras)-len(GoOnlyExtras) {
+		t.Errorf("java extras = %v", java)
+	}
+	for _, c := range java {
+		o := Options{Name: "svc", Module: "com.example.svc", Language: "java", Framework: "spring-boot",
+			Architecture: "clean", Database: "postgresql", Extras: []string{c.Value}}
+		if c.Value == "docker-compose" {
+			o.Extras = append(o.Extras, "docker")
+		}
+		if err := o.Validate(); err != nil {
+			t.Errorf("%s offered for Java but rejected: %v", c.Value, err)
+		}
+	}
+}
+
+func TestValidate_Build(t *testing.T) {
+	java := Options{Name: "svc", Module: "com.example.svc", Language: "java", Framework: "spring-boot", Architecture: "clean", Database: "none"}
+	for _, b := range []string{"", "maven", "gradle"} {
+		o := java
+		o.Build = b
+		if err := o.Validate(); err != nil {
+			t.Errorf("build %q rejected: %v", b, err)
+		}
+	}
+	o := java
+	o.Build = "ant"
+	if err := o.Validate(); err == nil || !strings.Contains(err.Error(), "supported: maven, gradle") {
+		t.Errorf("err = %v", err)
+	}
+	g := Options{Name: "svc", Module: "example.com/svc", Language: "go", Framework: "gin", Architecture: "clean", Database: "none", Build: "gradle"}
+	if err := g.Validate(); err == nil || !strings.Contains(err.Error(), "only Java") {
+		t.Errorf("err = %v", err)
+	}
+	if !(Options{Language: "java", Build: "gradle"}).Gradle() || (Options{Language: "java"}).Gradle() {
+		t.Error("Gradle() wrong")
+	}
+}

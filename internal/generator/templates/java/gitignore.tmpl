@@ -1,5 +1,11 @@
+{{if .Build.Gradle -}}
+build/
+.gradle/
+!gradle/wrapper/gradle-wrapper.jar
+{{- else -}}
 target/
 .mvn/wrapper/maven-wrapper.jar
+{{- end}}
 .env
 .idea/
 *.iml

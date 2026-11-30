@@ -1,0 +1,17 @@
+package com.techpartners.shop.model;
+
+import java.util.List;
+
+/** Stores Product records. Methods throw {@link NotFoundException} for a missing id. */
+public interface ProductRepository {
+
+    Product create(ProductInput in);
+
+    Product get(long id);
+
+    List<Product> list(ProductFilter filter, int limit, int offset);
+
+    Product update(long id, ProductInput in);
+
+    void delete(long id);
+}

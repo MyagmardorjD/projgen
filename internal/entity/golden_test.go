@@ -37,6 +37,8 @@ var goldenCases = []struct {
 	{"java-clean-postgresql", options.Options{Language: "java", Framework: "spring-boot", Architecture: "clean", Database: "postgresql",
 		Extras: []string{"docker", "docker-compose", "github-actions", "gitlab-ci", "swagger", "migrations", "auth", "observability", "redis", "sonarqube"}}},
 	{"java-hexagonal-mysql", options.Options{Language: "java", Framework: "spring-boot", Architecture: "hexagonal", Database: "mysql"}},
+	{"java-gradle-layered-mysql", options.Options{Language: "java", Framework: "spring-boot", Architecture: "layered", Database: "mysql", Build: "gradle",
+		Extras: []string{"docker", "github-actions", "gitlab-ci", "swagger", "migrations", "sonarqube"}}},
 }
 
 // goldenExt is added to every snapshot, so that git does not apply a
@@ -45,7 +47,7 @@ var goldenCases = []struct {
 const goldenExt = ".golden"
 
 // Static files copied byte for byte; snapshotting them adds nothing.
-var goldenSkip = []string{"mvnw", "mvnw.cmd"}
+var goldenSkip = []string{"mvnw", "mvnw.cmd", "gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar"}
 
 // pinnedVersions replaces every version with a placeholder, so snapshots
 // change only when templates do, not when the defaults are bumped.

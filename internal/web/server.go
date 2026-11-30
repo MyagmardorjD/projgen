@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -32,6 +31,7 @@ import (
 
 	"github.com/MyagmardorjD/projgen/internal/create"
 	"github.com/MyagmardorjD/projgen/internal/entity"
+	"github.com/MyagmardorjD/projgen/internal/extra"
 	"github.com/MyagmardorjD/projgen/internal/generator"
 	"github.com/MyagmardorjD/projgen/internal/options"
 	"github.com/MyagmardorjD/projgen/internal/preset"
@@ -93,6 +93,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/presets", s.savePreset)
 	mux.HandleFunc("POST /api/entity/preview", s.entityPreview)
 	mux.HandleFunc("POST /api/entity", s.entityAdd)
+	mux.HandleFunc("POST /api/project", s.project)
+	mux.HandleFunc("POST /api/field/preview", s.fieldPreview)
+	mux.HandleFunc("POST /api/field", s.fieldAdd)
+	mux.HandleFunc("POST /api/extra/preview", s.extraPreview)
+	mux.HandleFunc("POST /api/extra", s.extraAdd)
 	return s.guard(mux)
 }
 
@@ -152,7 +157,7 @@ func rows(v versions.Versions) versionsResp {
 	}
 	add("Java LTS", v.Java[versions.JavaLTS], "api.adoptium.net")
 	for _, k := range versions.JavaKeys[1:] {
-		add(k, v.Java[k], "Maven Central")
+		add(k, v.Java[k], versions.JavaSource(k))
 	}
 	return r
 }
@@ -169,6 +174,7 @@ func (s *Server) options(w http.ResponseWriter, _ *http.Request) {
 		"languages":      options.Languages,
 		"frameworks":     options.Frameworks,
 		"architectures":  options.Architectures,
+		"builds":         options.Builds,
 		"databases":      options.Databases,
 		"extras":         options.Extras,
 		"default_parent": create.DefaultParent(),
@@ -180,7 +186,8 @@ func (s *Server) options(w http.ResponseWriter, _ *http.Request) {
 		"module_prefixes": map[string]string{
 			"go": options.DefaultPrefix("go"), "java": options.DefaultPrefix("java"),
 		},
-		"java_keywords": options.JavaKeywords(),
+		"java_keywords":  options.JavaKeywords(),
+		"go_only_extras": options.GoOnlyExtras,
 	}
 	if err != nil {
 		resp["preset_warning"] = err.Error()
@@ -282,8 +289,8 @@ func (s *Server) zip(w http.ResponseWriter, r *http.Request) {
 	for _, n := range names {
 		h := &zip.FileHeader{Name: req.Options.Name + "/" + n, Method: zip.Deflate, Modified: time.Now()}
 		h.SetMode(0o644)
-		if path.Base(n) == "mvnw" {
-			h.SetMode(0o755) // keep the Maven Wrapper executable when unzipped on macOS and Linux
+		if generator.Executable(n) {
+			h.SetMode(0o755) // keep the wrapper executable when unzipped on macOS and Linux
 		}
 		f, err := zw.CreateHeader(h)
 		if err == nil {
@@ -343,14 +350,48 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 }
 
 type entityRequest struct {
-	Dir    string `json:"dir"`
-	Name   string `json:"name"`
-	Fields []struct {
-		Name     string `json:"name"`
-		Type     string `json:"type"`
-		Required bool   `json:"required"`
-	} `json:"fields"`
-	Force bool `json:"force"`
+	Dir    string         `json:"dir"`
+	Name   string         `json:"name"`
+	Fields []fieldRequest `json:"fields"`
+	Force  bool           `json:"force"`
+}
+
+// fieldRequest is one field row of the entity and field forms.
+type fieldRequest struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Required bool   `json:"required"` // string, text
+	Target   string `json:"target"`   // ref: the entity referred to; empty means the one named like the field
+	Optional bool   `json:"optional"` // ref: may be null
+}
+
+// fieldArgs writes the rows as the CLI arguments "name:type[:Target][:required|:optional]".
+func fieldArgs(fields []fieldRequest) []string {
+	args := make([]string, 0, len(fields))
+	for _, f := range fields {
+		a := strings.TrimSpace(f.Name) + ":" + f.Type
+		switch {
+		case f.Type == "ref":
+			if t := strings.TrimSpace(f.Target); t != "" {
+				a += ":" + t
+			}
+			if f.Optional {
+				a += ":optional"
+			}
+		case f.Required:
+			a += ":required"
+		}
+		args = append(args, a)
+	}
+	return args
+}
+
+// projectDir turns the folder the developer typed into an absolute path.
+func projectDir(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", errors.New("choose the project folder")
+	}
+	return filepath.Abs(prompt.ExpandHome(strings.TrimSpace(raw)))
 }
 
 // decodeEntity reads an entity request, answering 400 itself. The fields go
@@ -361,24 +402,12 @@ func decodeEntity(w http.ResponseWriter, r *http.Request) (dir string, spec enti
 		writeErrors(w, http.StatusBadRequest, errors.New("invalid request body"))
 		return "", spec, false, false
 	}
-	if strings.TrimSpace(req.Dir) == "" {
-		writeErrors(w, http.StatusBadRequest, errors.New("choose the project folder"))
-		return "", spec, false, false
-	}
-	dir, err := filepath.Abs(prompt.ExpandHome(strings.TrimSpace(req.Dir)))
+	dir, err := projectDir(req.Dir)
 	if err != nil {
 		writeErrors(w, http.StatusBadRequest, err)
 		return "", spec, false, false
 	}
-	args := make([]string, 0, len(req.Fields))
-	for _, f := range req.Fields {
-		a := strings.TrimSpace(f.Name) + ":" + f.Type
-		if f.Required {
-			a += ":required"
-		}
-		args = append(args, a)
-	}
-	spec, err = entity.Parse(strings.TrimSpace(req.Name), args)
+	spec, err = entity.Parse(strings.TrimSpace(req.Name), fieldArgs(req.Fields))
 	if err != nil {
 		writeErrors(w, http.StatusBadRequest, err)
 		return "", spec, false, false
@@ -414,12 +443,6 @@ func writeEntity(w http.ResponseWriter, dir string, res entity.Result, err error
 		writeErrors(w, http.StatusBadRequest, err)
 		return
 	}
-	nonNil := func(s []string) []string {
-		if s == nil {
-			return []string{}
-		}
-		return s
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"dir":          dir,
 		"created":      nonNil(res.Created),
@@ -428,7 +451,154 @@ func writeEntity(w http.ResponseWriter, dir string, res entity.Result, err error
 		"manual":       nonNil(res.Manual),
 		"auto_migrate": res.AutoMigrate,
 		"java":         res.Java,
+		"next":         nextStep(res.Java, res.Build, false),
 	})
+}
+
+// nextStep is the command that builds and tests the project after a change.
+func nextStep(java bool, b generator.Build, tidy bool) string {
+	switch {
+	case java:
+		return b.Wrapper + " " + b.Verify
+	case tidy:
+		return "go mod tidy && go test ./..."
+	}
+	return "go test ./..."
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// project describes the projgen project in a folder: its choices and the
+// extras it can still add.
+func (s *Server) project(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Dir string `json:"dir"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErrors(w, http.StatusBadRequest, errors.New("invalid request body"))
+		return
+	}
+	dir, err := projectDir(req.Dir)
+	if err != nil {
+		writeErrors(w, http.StatusBadRequest, err)
+		return
+	}
+	o, err := extra.ReadProject(dir)
+	if err != nil {
+		writeErrors(w, http.StatusBadRequest, err)
+		return
+	}
+	var addable []string
+	for _, c := range options.ExtrasFor(o.Language) {
+		if !o.HasExtra(c.Value) && !(c.Value == "migrations" && o.Database == "none") {
+			addable = append(addable, c.Value)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"dir": dir, "options": o, "addable_extras": nonNil(addable)})
+}
+
+type fieldAddRequest struct {
+	Dir    string         `json:"dir"`
+	Entity string         `json:"entity"`
+	Fields []fieldRequest `json:"fields"`
+	Force  bool           `json:"force"`
+}
+
+func (s *Server) fieldPreview(w http.ResponseWriter, r *http.Request) { s.field(w, r, false) }
+func (s *Server) fieldAdd(w http.ResponseWriter, r *http.Request)     { s.field(w, r, true) }
+
+// field adds fields to an existing entity, like projgen add field.
+func (s *Server) field(w http.ResponseWriter, r *http.Request, write bool) {
+	var req fieldAddRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErrors(w, http.StatusBadRequest, errors.New("invalid request body"))
+		return
+	}
+	dir, err := projectDir(req.Dir)
+	if err != nil {
+		writeErrors(w, http.StatusBadRequest, err)
+		return
+	}
+	if strings.TrimSpace(req.Entity) == "" || len(req.Fields) == 0 {
+		writeErrors(w, http.StatusBadRequest, errors.New("name the entity and at least one field"))
+		return
+	}
+	var res entity.Result
+	if write {
+		res, err = entity.AddField(dir, strings.TrimSpace(req.Entity), fieldArgs(req.Fields), req.Force, time.Now())
+	} else {
+		res, err = entity.PreviewField(dir, strings.TrimSpace(req.Entity), fieldArgs(req.Fields), time.Now())
+	}
+	writeMerge(w, dir, err, entity.ErrConflict, map[string]any{
+		"created":      nonNil(res.Created),
+		"modified":     nonNil(res.Modified),
+		"conflicts":    nonNil(res.Conflicts),
+		"manual":       nonNil(res.Manual),
+		"notes":        []string{},
+		"auto_migrate": res.AutoMigrate,
+		"java":         res.Java,
+		"next":         nextStep(res.Java, res.Build, false),
+	})
+}
+
+type extraAddRequest struct {
+	Dir    string   `json:"dir"`
+	Extras []string `json:"extras"`
+	Force  bool     `json:"force"`
+}
+
+func (s *Server) extraPreview(w http.ResponseWriter, r *http.Request) { s.extra(w, r, false) }
+func (s *Server) extraAdd(w http.ResponseWriter, r *http.Request)     { s.extra(w, r, true) }
+
+// extra adds extras to an existing project, like projgen add extra.
+func (s *Server) extra(w http.ResponseWriter, r *http.Request, write bool) {
+	var req extraAddRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErrors(w, http.StatusBadRequest, errors.New("invalid request body"))
+		return
+	}
+	dir, err := projectDir(req.Dir)
+	if err != nil {
+		writeErrors(w, http.StatusBadRequest, err)
+		return
+	}
+	var res extra.Result
+	if write {
+		res, err = extra.Add(dir, req.Extras, s.current(), req.Force)
+	} else {
+		res, err = extra.Preview(dir, req.Extras, s.current())
+	}
+	writeMerge(w, dir, err, extra.ErrConflict, map[string]any{
+		"created":      nonNil(res.Created),
+		"modified":     nonNil(res.Modified),
+		"conflicts":    nonNil(res.Conflicts),
+		"manual":       []string{},
+		"notes":        nonNil(res.Notes),
+		"auto_migrate": false,
+		"java":         res.Java,
+		"next":         nextStep(res.Java, res.Build, true),
+	})
+}
+
+// writeMerge answers an add field or add extra request. A conflict is 409
+// with the result, so the page can list the files and offer to force; with
+// force the files are written with markers and the answer is still 409.
+func writeMerge(w http.ResponseWriter, dir string, err, errConflict error, body map[string]any) {
+	body["dir"] = dir
+	switch {
+	case errors.Is(err, errConflict):
+		body["errors"] = []string{err.Error()}
+		writeJSON(w, http.StatusConflict, body)
+	case err != nil:
+		writeErrors(w, http.StatusBadRequest, err)
+	default:
+		writeJSON(w, http.StatusOK, body)
+	}
 }
 
 func (s *Server) update(w http.ResponseWriter, _ *http.Request) {

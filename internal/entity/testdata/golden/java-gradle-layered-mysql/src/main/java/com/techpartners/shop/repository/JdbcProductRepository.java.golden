@@ -1,0 +1,101 @@
+package com.techpartners.shop.repository;
+
+import com.techpartners.shop.model.NotFoundException;
+import com.techpartners.shop.model.Product;
+import com.techpartners.shop.model.ProductFilter;
+import com.techpartners.shop.model.ProductInput;
+import com.techpartners.shop.model.ProductRepository;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.stereotype.Repository;
+
+/** Stores products in MySQL. The table comes from db/migration. */
+@Repository
+public class JdbcProductRepository implements ProductRepository {
+
+    private static final String COLUMNS = "id, name, description, price, unit_price, stock, weight, active, released_at, parent_id, created_at, updated_at";
+
+    private final JdbcClient jdbc;
+
+    public JdbcProductRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    private static Product map(ResultSet rs, int row) throws SQLException {
+        return new Product(
+                rs.getLong("id"),
+                rs.getString("name"),
+                rs.getString("description"),
+                rs.getDouble("price"),
+                rs.getBigDecimal("unit_price"),
+                rs.getInt("stock"),
+                rs.getLong("weight"),
+                rs.getBoolean("active"),
+                rs.getTimestamp("released_at").toInstant(),
+                rs.getObject("parent_id", Long.class),
+                rs.getTimestamp("created_at").toInstant(),
+                rs.getTimestamp("updated_at").toInstant());
+    }
+
+    @Override
+    public Product create(ProductInput in) {
+        KeyHolder keys = new GeneratedKeyHolder();
+        jdbc.sql("INSERT INTO products (name, description, price, unit_price, stock, weight, active, released_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                .params(in.name(), in.description(), in.price(), in.unitPrice(), in.stock(), in.weight(), in.active(), Timestamp.from(in.releasedAt()), in.parentID())
+                .update(keys, "id");
+        Number id = keys.getKey();
+        if (id == null) {
+            throw new IllegalStateException("insert product: no id returned");
+        }
+        return get(id.longValue());
+    }
+
+    @Override
+    public Product get(long id) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM products WHERE id = ?")
+                .param(id)
+                .query(JdbcProductRepository::map)
+                .optional()
+                .orElseThrow(NotFoundException::new);
+    }
+    @Override
+    public List<Product> list(ProductFilter filter, int limit, int offset) {
+        List<String> where = new ArrayList<>();
+        List<Object> params = new ArrayList<>();
+        if (filter.parentID() > 0) {
+            where.add("parent_id = ?");
+            params.add(filter.parentID());
+        }
+        params.add(limit);
+        params.add(offset);
+        String condition = where.isEmpty() ? "" : " WHERE " + String.join(" AND ", where);
+        return jdbc.sql("SELECT " + COLUMNS + " FROM products" + condition + " ORDER BY id LIMIT ? OFFSET ?")
+                .params(params)
+                .query(JdbcProductRepository::map)
+                .list();
+    }
+
+    @Override
+    public Product update(long id, ProductInput in) {
+        int n = jdbc.sql("UPDATE products SET name = ?, description = ?, price = ?, unit_price = ?, stock = ?, weight = ?, active = ?, released_at = ?, parent_id = ? WHERE id = ?")
+                .params(in.name(), in.description(), in.price(), in.unitPrice(), in.stock(), in.weight(), in.active(), Timestamp.from(in.releasedAt()), in.parentID(), id)
+                .update();
+        if (n == 0) {
+            throw new NotFoundException();
+        }
+        return get(id);
+    }
+
+    @Override
+    public void delete(long id) {
+        if (jdbc.sql("DELETE FROM products WHERE id = ?").param(id).update() == 0) {
+            throw new NotFoundException();
+        }
+    }
+}

@@ -268,8 +268,9 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 
 	fmt.Fprintf(out, "\nProject location: %s\n", dir)
 	if o.Language == "java" {
-		fmt.Fprintf(out, "\nNext steps (JDK %s):\n  cd \"%s\"\n  ./mvnw verify            (Windows: mvnw.cmd verify)\n  ./mvnw spring-boot:run\n",
-			v.Java[versions.JavaLTS], dir)
+		b := generator.JavaBuild(o)
+		fmt.Fprintf(out, "\nNext steps (JDK %s):\n  cd \"%s\"\n%s\n  %s %s\n",
+			v.Java[versions.JavaLTS], dir, javaTestLine(b), b.Wrapper, b.Run)
 		return nil
 	}
 	fmt.Fprintf(out, "\nNext steps:\n  cd \"%s\"\n  go test ./...\n  go run ./cmd/server\n", dir)
@@ -409,7 +410,7 @@ func cmdAdd(args []string, out io.Writer) error {
 		}
 	}
 	if res.Java {
-		fmt.Fprintln(out, "  ./mvnw verify            (Windows: mvnw.cmd verify)")
+		fmt.Fprintln(out, javaTestLine(res.Build))
 		return nil
 	}
 	fmt.Fprintln(out, "  go test ./...")
@@ -477,7 +478,7 @@ func cmdAddField(args []string, out io.Writer) error {
 		}
 	}
 	if res.Java {
-		fmt.Fprintln(out, "  ./mvnw verify            (Windows: mvnw.cmd verify)")
+		fmt.Fprintln(out, javaTestLine(res.Build))
 	} else {
 		fmt.Fprintln(out, "  go test ./...")
 	}
@@ -540,7 +541,7 @@ func cmdAddExtra(args []string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "\nNext steps:")
 	if res.Java {
-		fmt.Fprintln(out, "  ./mvnw verify            (Windows: mvnw.cmd verify)")
+		fmt.Fprintln(out, javaTestLine(res.Build))
 	} else {
 		fmt.Fprintln(out, "  go mod tidy")
 		fmt.Fprintln(out, "  go test ./...")
@@ -704,8 +705,13 @@ func printVersions(out io.Writer, old, cur versions.Versions) {
 	}
 	row("Java LTS", "api.adoptium.net", old.Java[versions.JavaLTS], cur.Java[versions.JavaLTS])
 	for _, k := range versions.JavaKeys[1:] {
-		row(k, "Maven Central", old.Java[k], cur.Java[k])
+		row(k, versions.JavaSource(k), old.Java[k], cur.Java[k])
 	}
+}
+
+// javaTestLine is the next step that builds and tests a Java project.
+func javaTestLine(b generator.Build) string {
+	return fmt.Sprintf("  %-25s(Windows: %s %s)", b.Wrapper+" "+b.Verify, b.Windows, b.Verify)
 }
 
 func cmdList(out io.Writer) {
@@ -719,7 +725,9 @@ func cmdList(out io.Writer) {
 	for _, l := range options.Languages {
 		section("Frameworks ("+l.Value+")", options.Frameworks[l.Value])
 	}
+	section("Builds (java)", options.Builds)
 	section("Architectures", options.Architectures)
 	section("Databases", options.Databases)
 	section("Extras", options.Extras)
+	fmt.Fprintf(out, "Go only (they wrap Go libraries): %s\n", strings.Join(options.GoOnlyExtras, ", "))
 }

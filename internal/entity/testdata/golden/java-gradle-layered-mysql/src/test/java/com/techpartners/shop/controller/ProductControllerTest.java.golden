@@ -1,0 +1,105 @@
+package com.techpartners.shop.controller;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.techpartners.shop.repository.InMemoryProductRepository;
+import com.techpartners.shop.model.NotFoundException;
+import com.techpartners.shop.service.ProductService;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+class ProductControllerTest {
+
+    private static final String PATH = "/api/v1/products";
+    private static final String BODY = """
+            {"name":"sample","description":"sample text","price":9.5,"unit_price":9.5,"stock":1,"weight":1,"active":true,"released_at":"2026-01-02T15:04:05Z","parent_id":null}""";
+
+    private final MockMvc mvc = MockMvcBuilders
+            .standaloneSetup(new ProductController(new ProductService(new InMemoryProductRepository())))
+            .setControllerAdvice(new EntityExceptionHandler(), new ApiExceptionHandler())
+            .build();
+
+    @Test
+    void crud() throws Exception {
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.name").exists())
+                .andExpect(jsonPath("$.description").exists())
+                .andExpect(jsonPath("$.price").exists())
+                .andExpect(jsonPath("$.unit_price").exists())
+                .andExpect(jsonPath("$.stock").exists())
+                .andExpect(jsonPath("$.weight").exists())
+                .andExpect(jsonPath("$.active").exists())
+                .andExpect(jsonPath("$.released_at").exists())
+                .andExpect(jsonPath("$.parent_id").hasJsonPath())
+                .andExpect(jsonPath("$.created_at").exists());
+        mvc.perform(get(PATH + "/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1));
+        mvc.perform(get(PATH).param("limit", "abc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(put(PATH + "/1").contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isOk());
+        mvc.perform(delete(PATH + "/1"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(PATH + "/1"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string(containsString("not found")));
+    }
+
+    @Test
+    void invalidJsonIsBadRequest() throws Exception {
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content("{"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("invalid JSON body")));
+    }
+
+    @Test
+    void invalidIdIsBadRequest() throws Exception {
+        mvc.perform(get(PATH + "/abc"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void missingNameIsUnprocessable() throws Exception {
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().is(422))
+                .andExpect(content().string(containsString("name is required")));
+    }
+
+    @Test
+    void parentID() throws Exception {
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.parent_id").isEmpty());
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"sample\",\"description\":\"sample text\",\"price\":9.5,\"unit_price\":9.5,\"stock\":1,\"weight\":1,\"active\":true,\"released_at\":\"2026-01-02T15:04:05Z\",\"parent_id\":1}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.parent_id").value(1));
+        mvc.perform(get(PATH).param("parent_id", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(2));
+        mvc.perform(put(PATH + "/1").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"sample\",\"description\":\"sample text\",\"price\":9.5,\"unit_price\":9.5,\"stock\":1,\"weight\":1,\"active\":true,\"released_at\":\"2026-01-02T15:04:05Z\",\"parent_id\":2}"))
+                .andExpect(status().is(422))
+                .andExpect(content().string(containsString("own ancestor")));
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"sample\",\"description\":\"sample text\",\"price\":9.5,\"unit_price\":9.5,\"stock\":1,\"weight\":1,\"active\":true,\"released_at\":\"2026-01-02T15:04:05Z\",\"parent_id\":999}"))
+                .andExpect(status().is(422))
+                .andExpect(content().string(containsString("product 999 does not exist")));
+    }
+}

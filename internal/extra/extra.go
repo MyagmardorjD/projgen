@@ -40,15 +40,26 @@ type Result struct {
 	Conflicts []string        // files that need a manual merge
 	Notes     []string        // things the developer should know or do
 
-	Java bool
+	Java  bool
+	Build generator.Build // Java: the build tool's commands
 }
 
 // Add adds the extras to the project at dir, which must hold the
 // project.yaml projgen wrote. With force, conflicting files are written
 // with conflict markers (<<<<<<< project ... >>>>>>> projgen) to resolve by hand.
 func Add(dir string, names []string, v versions.Versions, force bool) (Result, error) {
+	return add(dir, names, v, force, true)
+}
+
+// Preview reports what Add would create and change, and the files that
+// would conflict, without writing anything.
+func Preview(dir string, names []string, v versions.Versions) (Result, error) {
+	return add(dir, names, v, false, false)
+}
+
+func add(dir string, names []string, v versions.Versions, force, write bool) (Result, error) {
 	var res Result
-	old, err := readProject(dir)
+	old, err := ReadProject(dir)
 	if err != nil {
 		return res, err
 	}
@@ -69,7 +80,7 @@ func Add(dir string, names []string, v versions.Versions, force bool) (Result, e
 	if err := now.Validate(); err != nil {
 		return res, err
 	}
-	res.Options, res.Java = now, now.Language == "java"
+	res.Options, res.Java, res.Build = now, now.Language == "java", generator.JavaBuild(now)
 
 	base, err := generator.Render(old, v)
 	if err != nil {
@@ -141,6 +152,13 @@ func Add(dir string, names []string, v versions.Versions, force bool) (Result, e
 		}
 	}
 
+	if slices.Contains(names, "migrations") {
+		res.Notes = append(res.Notes, "migrations now run on start; if you applied them by hand before, "+
+			"mark them applied first or set MIGRATE_ON_START=false")
+	}
+	if !write {
+		return res, nil
+	}
 	if len(res.Conflicts) > 0 && !force {
 		return res, fmt.Errorf("%w: %s; commit your work and rerun with --force to write them with conflict markers",
 			ErrConflict, strings.Join(res.Conflicts, ", "))
@@ -159,10 +177,6 @@ func Add(dir string, names []string, v versions.Versions, force bool) (Result, e
 			return res, err
 		}
 	}
-	if slices.Contains(names, "migrations") {
-		res.Notes = append(res.Notes, "migrations now run on start; if you applied them by hand before, "+
-			"mark them applied first or set MIGRATE_ON_START=false")
-	}
 	if len(res.Conflicts) > 0 {
 		return res, fmt.Errorf("%w: wrote %s with conflict markers; resolve them before building",
 			ErrConflict, strings.Join(res.Conflicts, ", "))
@@ -170,7 +184,8 @@ func Add(dir string, names []string, v versions.Versions, force bool) (Result, e
 	return res, nil
 }
 
-func readProject(dir string) (options.Options, error) {
+// ReadProject reads and validates the project.yaml projgen wrote in dir.
+func ReadProject(dir string) (options.Options, error) {
 	var o options.Options
 	b, err := os.ReadFile(filepath.Join(dir, "project.yaml"))
 	if err != nil {

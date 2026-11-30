@@ -1,0 +1,18 @@
+package com.techpartners.shop;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+
+/** Starts the whole application context to check the wiring. */
+// The pool connects lazily, so an unreachable database URL is enough here.
+// Flyway would connect on start, so it is off; MigrationTests covers it.
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:mysql://127.0.0.1:1/none",
+        "spring.flyway.enabled=false",
+})
+class ShopApplicationTests {
+
+    @Test
+    void contextLoads() {
+    }
+}

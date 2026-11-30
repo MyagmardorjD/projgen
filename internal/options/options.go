@@ -30,8 +30,13 @@ var (
 			{"nethttp", "net/http (standard library)"},
 		},
 		"java": {
-			{"spring-boot", "Spring Boot (Maven, Log4j 2 JSON)"},
+			{"spring-boot", "Spring Boot (Log4j 2 JSON)"},
 		},
+	}
+	// Builds are the Java build tools; an empty build means Maven.
+	Builds = []Choice{
+		{"maven", "Maven (mvnw, pom.xml)"},
+		{"gradle", "Gradle (gradlew, build.gradle.kts)"},
 	}
 	Architectures = []Choice{
 		{"layered", "Layered (handler / service / repository)"},
@@ -72,10 +77,22 @@ type Options struct {
 	Framework    string   `yaml:"framework" json:"framework"`
 	Architecture string   `yaml:"architecture" json:"architecture"`
 	Database     string   `yaml:"database" json:"database"`
+	Build        string   `yaml:"build,omitempty" json:"build,omitempty"` // Java build tool: maven (default) or gradle
 	Extras       []string `yaml:"extras" json:"extras"`
 }
 
+// Gradle reports whether a Java project builds with Gradle.
+func (o Options) Gradle() bool { return o.Language == "java" && o.Build == "gradle" }
+
 // HasExtra reports whether the extra was selected.
+// ExtrasFor lists the extras a project in language can have.
+func ExtrasFor(language string) []Choice {
+	if language != "java" {
+		return slices.Clone(Extras)
+	}
+	return slices.DeleteFunc(slices.Clone(Extras), func(c Choice) bool { return slices.Contains(GoOnlyExtras, c.Value) })
+}
+
 func (o Options) HasExtra(name string) bool { return slices.Contains(o.Extras, name) }
 
 var (
@@ -181,6 +198,13 @@ func (o Options) Validate() error {
 		errs = append(errs, fmt.Errorf("language %q: supported: %s", o.Language, values(Languages)))
 	} else if !has(Frameworks[o.Language], o.Framework) {
 		errs = append(errs, fmt.Errorf("framework %q: not available for %s; supported: %s", o.Framework, o.Language, values(Frameworks[o.Language])))
+	}
+	switch {
+	case o.Build == "":
+	case o.Language != "java":
+		errs = append(errs, fmt.Errorf("build %q: only Java projects choose a build tool", o.Build))
+	case !has(Builds, o.Build):
+		errs = append(errs, fmt.Errorf("build %q: supported: %s", o.Build, values(Builds)))
 	}
 	if !has(Architectures, o.Architecture) {
 		errs = append(errs, fmt.Errorf("architecture %q: supported: %s", o.Architecture, values(Architectures)))

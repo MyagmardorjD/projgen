@@ -1,0 +1,143 @@
+package com.techpartners.shop.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.techpartners.shop.repository.InMemoryProductRepository;
+import com.techpartners.shop.model.NotFoundException;
+import com.techpartners.shop.model.ValidationException;
+import com.techpartners.shop.model.Product;
+import com.techpartners.shop.model.ProductFilter;
+import com.techpartners.shop.model.ProductInput;
+import java.math.BigDecimal;
+import java.time.Instant;
+import org.junit.jupiter.api.Test;
+
+class ProductServiceTest {
+
+    private final ProductService service = new ProductService(new InMemoryProductRepository());
+    private static final ProductFilter ALL = new ProductFilter(0);
+
+    private static ProductInput sample() {
+        return new ProductInput("sample", "sample text", 9.5, new BigDecimal("9.5000"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), null);
+    }
+
+    @Test
+    void createAndGet() {
+        Product created = service.create(sample());
+        assertThat(created.id()).isPositive();
+        assertThat(service.get(created.id())).isEqualTo(created);
+    }
+
+    @Test
+    void absentFieldsGetZeroValues() {
+        ProductInput in = new ProductInput("sample", null, null, null, null, null, null, Instant.parse("2026-01-02T15:04:05Z"), null);
+        assertThat(in.description()).isEqualTo("");
+        assertThat(in.price()).isEqualTo(0.0);
+        assertThat(in.unitPrice()).isEqualTo(BigDecimal.ZERO.setScale(4));
+        assertThat(in.stock()).isEqualTo(0);
+        assertThat(in.weight()).isEqualTo(0L);
+        assertThat(in.active()).isEqualTo(false);
+    }
+
+    @Test
+    void createRejectsBlankName() {
+        ProductInput in = new ProductInput(" ", "sample text", 9.5, new BigDecimal("9.5000"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), null);
+        assertThatThrownBy(() -> service.create(in))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("name is required");
+    }
+
+    @Test
+    void createRequiresReleasedAt() {
+        ProductInput in = new ProductInput("sample", "sample text", 9.5, new BigDecimal("9.5000"), 1, 1L, true, null, null);
+        assertThatThrownBy(() -> service.create(in))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("released_at is required");
+    }
+
+    @Test
+    void unitPriceIsExact() {
+        ProductInput in = new ProductInput("sample", "sample text", 9.5, new BigDecimal("0.10"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), null);
+        assertThat(service.create(in).unitPrice()).isEqualTo(new BigDecimal("0.1000"));
+    }
+
+    @Test
+    void createRejectsImpreciseUnitPrice() {
+        ProductInput in = new ProductInput("sample", "sample text", 9.5, new BigDecimal("0.00001"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), null);
+        assertThatThrownBy(() -> service.create(in))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("unit_price must be a number");
+    }
+
+    @Test
+    void createRejectsTooLargeUnitPrice() {
+        ProductInput in = new ProductInput("sample", "sample text", 9.5, new BigDecimal("1234567890123456"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), null);
+        assertThatThrownBy(() -> service.create(in))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("unit_price must be a number");
+    }
+
+    @Test
+    void createRejectsHugeExponentUnitPrice() {
+        ProductInput in = new ProductInput("sample", "sample text", 9.5, new BigDecimal("1e999999999"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), null);
+        assertThatThrownBy(() -> service.create(in))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("unit_price must be a number");
+    }
+
+    @Test
+    void listPages() {
+        for (int i = 0; i < 3; i++) {
+            service.create(sample());
+        }
+        assertThat(service.list(ALL, 0, 0)).hasSize(3);
+        assertThat(service.list(ALL, 2, 0)).hasSize(2);
+        assertThat(service.list(ALL, 2, 2)).hasSize(1);
+        assertThat(service.list(ALL, 1000, -5)).hasSize(3);
+    }
+
+    @Test
+    void update() {
+        Product created = service.create(sample());
+        Product updated = service.update(created.id(), sample());
+        assertThat(updated.id()).isEqualTo(created.id());
+        assertThat(updated.createdAt()).isEqualTo(created.createdAt());
+    }
+
+    @Test
+    void delete() {
+        Product created = service.create(sample());
+        service.delete(created.id());
+        assertThatThrownBy(() -> service.get(created.id())).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void missingIsNotFound() {
+        assertThatThrownBy(() -> service.get(0)).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> service.get(99)).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> service.update(99, sample())).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> service.delete(99)).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void parentIDCannotMakeALoop() {
+        Product root = service.create(sample());
+        Product child = service.create(new ProductInput("sample", "sample text", 9.5, new BigDecimal("9.5000"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), root.id()));
+        assertThat(child.parentID()).isEqualTo(root.id());
+        assertThat(service.list(new ProductFilter(root.id()), 0, 0))
+                .extracting(Product::id).containsExactly(child.id());
+        for (long parent : new long[] {root.id(), child.id()}) {
+            ProductInput in = new ProductInput("sample", "sample text", 9.5, new BigDecimal("9.5000"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), parent);
+            assertThatThrownBy(() -> service.update(root.id(), in))
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining("own ancestor");
+        }
+        assertThatThrownBy(() -> service.create(new ProductInput("sample", "sample text", 9.5, new BigDecimal("9.5000"), 1, 1L, true, Instant.parse("2026-01-02T15:04:05Z"), 999L)))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("product 999 does not exist");
+        assertThat(service.update(child.id(), sample()).parentID()).isNull();
+    }
+}

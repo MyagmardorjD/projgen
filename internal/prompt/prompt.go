@@ -102,8 +102,15 @@ func (p *Prompter) Ask(r Request) (options.Options, string, error) {
 	if chosen != nil {
 		fmt.Fprintf(p.out, "\nPreset: %s (%s)", chosen.Name, chosen.Source)
 	}
+	framework := o.Framework
+	if o.Language == "java" {
+		framework += " (maven)"
+		if o.Gradle() {
+			framework = o.Framework + " (gradle)"
+		}
+	}
 	fmt.Fprintf(p.out, "\nSummary\n  name:       %s\n  module:       %s\n  location:     %s\n  language:     %s\n  framework:    %s\n  architecture: %s\n  database:     %s\n  extras:       %s\n",
-		o.Name, o.Module, dir, o.Language, o.Framework, o.Architecture, o.Database, strings.Join(o.Extras, ", "))
+		o.Name, o.Module, dir, o.Language, framework, o.Architecture, o.Database, strings.Join(o.Extras, ", "))
 	ok, err := p.text("Create project? (y/n)", "y")
 	if err != nil {
 		return o, "", err
@@ -138,13 +145,21 @@ func (p *Prompter) askStack(o options.Options) (options.Options, error) {
 	if o.Framework, err = p.choice("Framework", options.Frameworks[o.Language]); err != nil {
 		return o, err
 	}
+	if o.Language == "java" {
+		if o.Build, err = p.choice("Build tool", options.Builds); err != nil {
+			return o, err
+		}
+		if o.Build == "maven" {
+			o.Build = "" // the default; project.yaml leaves it out
+		}
+	}
 	if o.Architecture, err = p.choice("Architecture", options.Architectures); err != nil {
 		return o, err
 	}
 	if o.Database, err = p.choice("Database", options.Databases); err != nil {
 		return o, err
 	}
-	if o.Extras, err = p.multi("Extras", options.Extras); err != nil {
+	if o.Extras, err = p.multi("Extras", options.ExtrasFor(o.Language)); err != nil {
 		return o, err
 	}
 	return o, o.Validate()

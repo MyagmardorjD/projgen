@@ -3,7 +3,8 @@
 #               and without entities, built and tested with the latest
 #               versions from the official sources
 #   database  - generated repositories run against real PostgreSQL and MySQL
-#   java      - every Java (Spring Boot) combination built with ./mvnw verify
+#   java      - every Java (Spring Boot) combination built with ./mvnw verify,
+#               and Gradle ones with ./gradlew build
 # Opens an issue when a scheduled or push run fails.
 name: e2e
 

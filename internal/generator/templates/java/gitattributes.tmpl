@@ -1,2 +1,8 @@
+{{if .Build.Gradle -}}
+/gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary
+{{- else -}}
 /mvnw text eol=lf
 *.cmd text eol=crlf
+{{- end}}
