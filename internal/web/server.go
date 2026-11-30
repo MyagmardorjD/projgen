@@ -449,6 +449,7 @@ func writeEntity(w http.ResponseWriter, dir string, res entity.Result, err error
 		"modified":     nonNil(res.Modified),
 		"skipped":      nonNil(res.Skipped),
 		"manual":       nonNil(res.Manual),
+		"notes":        nonNil(res.Notes),
 		"auto_migrate": res.AutoMigrate,
 		"java":         res.Java,
 		"next":         nextStep(res.Java, res.Build, false),

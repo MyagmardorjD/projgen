@@ -483,6 +483,7 @@ async function entity(path) {
       ...fileList('Хэвээр', data.skipped));
     const extra = [];
     if (data.manual.length) extra.push(el('div', { class: 'msg warn' }, 'Энэ төсөлд projgen тэмдэг алга; гараар нэмнэ үү:', el('pre', {}, data.manual.join('\n'))));
+    for (const n of data.notes) extra.push(el('div', { class: 'msg warn' }, n));
     if (added && data.auto_migrate) extra.push(el('div', { class: 'msg ok' }, 'Migration дараагийн асалтад автоматаар ажиллана.'));
     $('entityMsg').replaceChildren(box, ...extra);
   } catch (e) {
